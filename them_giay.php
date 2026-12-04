@@ -1,6 +1,8 @@
 <?php
 session_start();
 include "db.php";
+require_once __DIR__ . '/product_groups.php';
+require_once __DIR__ . '/product_media.php';
 
 // Chỉ admin mới xem được
 if (!isset($_SESSION["username"]) || $_SESSION["username"] != "admin") {
@@ -10,53 +12,48 @@ if (!isset($_SESSION["username"]) || $_SESSION["username"] != "admin") {
 // Xử lý form thêm sản phẩm
 $message = "";
 $success = false;
+$selectedProductGroup = 'shoes';
+$selectedShoeType = '';
 
 if ($_SERVER["REQUEST_METHOD"] == "POST") {
-    $name = mysqli_real_escape_string($conn, $_POST['name']);
-    $price = mysqli_real_escape_string($conn, $_POST['price']);
-    $category = mysqli_real_escape_string($conn, $_POST['category']);
-    $description = mysqli_real_escape_string($conn, $_POST['description']);
-    $type = mysqli_real_escape_string($conn, $_POST['type']);
+    $name = trim((string) filter_input(INPUT_POST, 'name'));
+    $price = (string) filter_input(INPUT_POST, 'price');
+    $category = trim((string) filter_input(INPUT_POST, 'category'));
+    $description = trim((string) filter_input(INPUT_POST, 'description'));
+    $selectedProductGroup = (string) ($_POST['product_group'] ?? 'shoes');
+    $selectedShoeType = (string) ($_POST['type'] ?? '');
+    $type = $selectedProductGroup === 'shoes' && isset(SHOE_TYPES[$selectedShoeType]) ? $selectedShoeType : null;
+    if (!isset(PRODUCT_GROUPS[$selectedProductGroup])) {
+        $message = 'Vui lòng chọn nhóm sản phẩm hợp lệ.';
+    }
     $is_featured = isset($_POST['is_featured']) ? 1 : 0;
     $is_sale = isset($_POST['is_sale']) ? 1 : 0;
-    $old_price = isset($_POST['old_price']) && !empty($_POST['old_price']) ? mysqli_real_escape_string($conn, $_POST['old_price']) : NULL;
+    $old_price = filter_input(INPUT_POST, 'old_price') ?: null;
+    if ($is_sale && (!is_numeric($old_price) || $old_price <= $price)) {
+        $message = 'Giá gốc phải lớn hơn giá bán khi giảm giá.';
+    }
     
-    // Xử lý upload ảnh
-    $image_name = "";
-    if (isset($_FILES['image']) && $_FILES['image']['error'] == 0) {
-        $allowed_types = ['image/jpeg', 'image/jpg', 'image/png', 'image/gif', 'image/webp'];
-        $file_type = $_FILES['image']['type'];
-        
-        if (in_array($file_type, $allowed_types)) {
-            // Tạo tên file độc nhất
-            $file_ext = pathinfo($_FILES['image']['name'], PATHINFO_EXTENSION);
-            $image_name = uniqid() . '_' . time() . '.' . $file_ext;
-            $upload_path = 'images/' . $image_name;
-            
-            // Upload file
-            if (move_uploaded_file($_FILES['image']['tmp_name'], $upload_path)) {
-                // Thành công
-            } else {
-                $message = "Lỗi khi upload ảnh!";
-            }
-        } else {
-            $message = "Chỉ chấp nhận file ảnh (JPEG, JPG, PNG, GIF, WEBP)!";
+    $image_name = 'default_product.jpg';
+    if ($message === '' && ($_FILES['image']['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_NO_FILE) {
+        try {
+            $image_name = save_product_upload($_FILES['image']);
+        } catch (RuntimeException $exception) {
+            $message = $exception->getMessage();
         }
-    } else {
-        // Nếu không có ảnh upload, sử dụng ảnh mặc định
-        $image_name = "default_product.jpg";
     }
     
     // Nếu không có lỗi, thêm vào database
     if (empty($message)) {
-        $sql = "INSERT INTO products (name, price, category, image, description, old_price, type, is_featured, is_sale) 
-                VALUES ('$name', '$price', '$category', '$image_name', '$description', " . ($old_price ? "'$old_price'" : "NULL") . ", '$type', '$is_featured', '$is_sale')";
+        $sql = 'INSERT INTO products (name, price, category, image, description, old_price, type, is_featured, is_sale, product_group)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)';
         
-        if (mysqli_query($conn, $sql)) {
+        try {
+            $conn->execute_query($sql, [$name, $price, $category, $image_name, $description, $old_price, $type, $is_featured, $is_sale, $selectedProductGroup]);
             $message = "Thêm sản phẩm thành công!";
             $success = true;
-        } else {
-            $message = "Lỗi: " . mysqli_error($conn);
+        } catch (mysqli_sql_exception $exception) {
+            delete_unused_product_upload($conn, $image_name);
+            $message = 'Chưa lưu được sản phẩm. Vui lòng thử lại.';
         }
     }
 }
@@ -67,6 +64,8 @@ if ($_SERVER["REQUEST_METHOD"] == "POST") {
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <link rel="stylesheet" href="site-header.css">
+    <link rel="stylesheet" href="site-theme.css">
     <title>Thêm Sản Phẩm Mới  - TD Sport Store</title>
     <link rel="stylesheet" href="style.css">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
@@ -401,52 +400,9 @@ if ($_SERVER["REQUEST_METHOD"] == "POST") {
     </style>
     <!-- Favicon -->
 </head>
-<body>
+<body class="site-layout site-admin-page">
 
-<!-- HEADER GIỐNG INDEX.PHP -->
-<header>
-    <div class="header-container">
-        <!-- Logo + Menu -->
-        <nav class="danhmuc">
-            <img class="logo" src="images/logo_shoop.png" alt="TD logo" width="100px">
-            <ul class="danhmuc-danhsach">
-                <li class="danhmuc-lienket"><a href="index.php"><i class="fas fa-home"></i> Trang chủ</a></li>
-                <li class="danhmuc-lienket"><a href="products.php"><i class="fas fa-box"></i> Sản Phẩm</a></li>
-            </ul>
-        </nav>
-
-        <!-- Nút chức năng -->
-        <div class="chucnang">
-            <!-- <button class="giohang" onclick="window.location='cart.php'">
-                <img src="images/cart.png" alt="" class="icon-cart"> Giỏ hàng
-                <span class="cart-count" id="cartCount">0</span>
-            </button> -->
-            <div class="chucnang">
-                <?php if(isset($_SESSION["username"])): ?>
-                    <p style="color:white; margin-right:10px;">
-                        Xin chào, <strong><?php echo $_SESSION["username"]; ?></strong>
-                    </p>
-                    <?php if($_SESSION["username"] == "admin"): ?>
-                        <!-- Hai nút quản lý riêng biệt -->
-                        <button class="dangnhap" onclick="window.location='users.php'">
-                            <i class="fas fa-users"></i> Quản lý User
-                        </button>
-                        <button class="dangnhap" onclick="window.location='mau_giay.php'">
-                            <i class="fas fa-robot"></i> Quản lý Models
-                        </button>
-                    <?php endif; ?>
-                    <button class="dangnhap" onclick="window.location='logout.php'">
-                        <i class="fas fa-sign-out-alt"></i> Đăng xuất
-                    </button>
-                <?php else: ?>
-                    <button class="dangnhap" onclick="window.location='login.php'">
-                        <i class="fas fa-sign-in-alt"></i> Đăng nhập
-                    </button>
-                <?php endif; ?>
-            </div>
-        </div>
-    </div>
-</header>
+<?php require __DIR__ . '/site_header.php'; ?>
 
 <!-- MAIN CONTENT -->
 <div class="main-content">
@@ -487,22 +443,12 @@ if ($_SERVER["REQUEST_METHOD"] == "POST") {
                         </div>
                         
                         <div class="form-group">
-                            <label for="category" class="required">Danh mục</label>
+                            <label for="category" class="required">Thương hiệu hoặc phân loại</label>
                             <input type="text" id="category" name="category" class="form-control" required 
-                                   placeholder="VD: Kamito, Mizuno, Vapor.">
+                                   placeholder="Ví dụ: Mizuno, áo tập, bóng đá">
                         </div>
                         
-                        <div class="form-group">
-                            <label for="type" class="required">Loại</label>
-                            <select id="type" name="type" class="form-control" required>
-                                <option value="">-- Chọn loại --</option>
-                                <option value="HG">Kamito</option>
-                                <option value="MG">Mizuno</option>
-                                <option value="RG">Vapor</option>
-                                <option value="PG">Nike</option>
-                                <option value="SD">Soccer</option>
-                            </select>
-                        </div>
+                        <?php require __DIR__ . '/product_group_fields.php'; ?>
                     </div>
                     
                     <div class="form-col">
@@ -590,7 +536,7 @@ if ($_SERVER["REQUEST_METHOD"] == "POST") {
 <footer class="footer">
     <div class="footer_text">
         <p>TD Sport Store HUMG © 2025 - All Rights Reserved</p>
-        <p style="margin-top: 10px; font-size: 12px; color: #888;">
+        <p style="margin-top: 10px; font-size: 12px; color: var(--site-footer-muted);">
             Địa chỉ: Trường Đại học Mỏ - Địa chất | Hotline: 0333312003 | Email: TD-sport-tore@humg.vn
         </p>
     </div>

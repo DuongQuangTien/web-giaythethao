@@ -1,6 +1,7 @@
 <?php
 session_start();
 include "db.php";
+require_once __DIR__ . '/payment_config.php';
 
 // Kiểm tra đăng nhập
 if (!isset($_SESSION['username'])) {
@@ -11,15 +12,21 @@ if (!isset($_SESSION['username'])) {
 $username = $_SESSION['username'];
 
 // Lấy user_id từ username
-$user_query = "SELECT id FROM users WHERE userName = '$username'";
-$user_result = mysqli_query($conn, $user_query);
-$user_row = mysqli_fetch_assoc($user_result);
-$user_id = $user_row['id'];
+$user_id = (int) $conn->execute_query('SELECT id FROM users WHERE userName = ? LIMIT 1', [$username])->fetch_column();
+if (!$user_id) {
+    unset($_SESSION['username']);
+    header('Location: login.php');
+    exit;
+}
 
 // Xử lý thêm sản phẩm vào giỏ hàng
 if (isset($_GET['action']) && $_GET['action'] == "add" && isset($_GET['id'])) {
-    $product_id = $_GET['id'];
-    $quantity = isset($_GET['quantity']) ? intval($_GET['quantity']) : 1;
+    $product_id = filter_input(INPUT_GET, 'id', FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+    if (!$product_id) {
+        http_response_code(400);
+        exit('Sản phẩm không hợp lệ.');
+    }
+    $quantity = max(1, min(99, (int) ($_GET['quantity'] ?? 1)));
     
     // Kiểm tra sản phẩm có tồn tại không
     $check_product = "SELECT * FROM products WHERE id = $product_id";
@@ -32,7 +39,7 @@ if (isset($_GET['action']) && $_GET['action'] == "add" && isset($_GET['id'])) {
         
         if (mysqli_num_rows($cart_result) > 0) {
             // Tăng số lượng nếu đã có
-            $update_sql = "UPDATE cart SET quantity = quantity + $quantity WHERE user_id = $user_id AND product_id = $product_id";
+            $update_sql = "UPDATE cart SET quantity = LEAST(quantity + $quantity, 99) WHERE user_id = $user_id AND product_id = $product_id";
             mysqli_query($conn, $update_sql);
         } else {
             // Thêm mới vào giỏ hàng
@@ -50,8 +57,12 @@ if (isset($_GET['action']) && $_GET['action'] == "add" && isset($_GET['id'])) {
 
 // Xử lý cập nhật số lượng
 if (isset($_POST['update_quantity'])) {
-    $cart_id = $_POST['cart_id'];
-    $quantity = $_POST['quantity'];
+    $cart_id = filter_input(INPUT_POST, 'cart_id', FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+    $quantity = filter_input(INPUT_POST, 'quantity', FILTER_VALIDATE_INT, ['options' => ['min_range' => 0, 'max_range' => 99]]);
+    if (!$cart_id || $quantity === false || $quantity === null) {
+        http_response_code(400);
+        exit('Số lượng giỏ hàng không hợp lệ.');
+    }
     
     if ($quantity > 0) {
         $update_sql = "UPDATE cart SET quantity = $quantity WHERE id = $cart_id AND user_id = $user_id";
@@ -68,7 +79,11 @@ if (isset($_POST['update_quantity'])) {
 
 // Xử lý xóa sản phẩm
 if (isset($_GET['action']) && $_GET['action'] == "remove" && isset($_GET['id'])) {
-    $cart_id = $_GET['id'];
+    $cart_id = filter_input(INPUT_GET, 'id', FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+    if (!$cart_id) {
+        http_response_code(400);
+        exit('Sản phẩm trong giỏ không hợp lệ.');
+    }
     $delete_sql = "DELETE FROM cart WHERE id = $cart_id AND user_id = $user_id";
     mysqli_query($conn, $delete_sql);
     
@@ -106,6 +121,47 @@ while ($row = mysqli_fetch_assoc($cart_result)) {
     $total_items += $row['quantity'];
 }
 
+$paymentConfig = payment_config();
+$paymentChoiceError = '';
+
+if (isset($_POST['payment'])) {
+    $method = (string) filter_input(INPUT_POST, 'payment');
+    $token = (string) filter_input(INPUT_POST, 'payment_choice_token');
+    if (!isset($_SESSION['payment_choice_token']) || !hash_equals($_SESSION['payment_choice_token'], $token)) {
+        http_response_code(403);
+        $paymentChoiceError = 'Phiên chọn thanh toán đã hết hạn. Vui lòng chọn lại.';
+    } elseif (!$cart_items || !isset(PAYMENT_METHODS[$method])) {
+        http_response_code(422);
+        $paymentChoiceError = 'Vui lòng chọn phương thức hợp lệ và kiểm tra giỏ hàng.';
+    } elseif (payment_available($method, $paymentConfig)) {
+        header('Location: checkout.php?payment=' . rawurlencode($method), true, 303);
+        exit;
+    } else {
+        $label = PAYMENT_METHODS[$method][0];
+        $lines = ['Tôi muốn đặt hàng với phương thức ' . $label . '.', '', 'Sản phẩm trong giỏ'];
+        foreach (array_slice($cart_items, 0, 8) as $item) {
+            $name = preg_replace('/\s+/u', ' ', $item['name']) ?? 'Sản phẩm';
+            $lines[] = '- ' . $name . ' × ' . (int) $item['quantity'];
+        }
+        if (count($cart_items) > 8) {
+            $lines[] = '- Và ' . (count($cart_items) - 8) . ' mặt hàng khác.';
+        }
+        $lines[] = 'Tạm tính ' . number_format($total, 0, ',', '.') . ' ₫.';
+        $_SESSION['checkout_draft'] = [
+            'id' => bin2hex(random_bytes(16)),
+            'username' => $username,
+            'subject' => 'Xác nhận đơn hàng – ' . $label,
+            'message' => implode("\n", $lines),
+        ];
+        header('Location: contact.php?checkout=1#contact-form', true, 303);
+        exit;
+    }
+}
+
+if ($cart_items) {
+    $_SESSION['payment_choice_token'] ??= bin2hex(random_bytes(32));
+}
+
 // Lấy số lượng sản phẩm trong giỏ hàng để hiển thị trên header
 $cart_count_sql = "SELECT SUM(quantity) as total_quantity FROM cart WHERE user_id = $user_id";
 $cart_count_result = mysqli_query($conn, $cart_count_sql);
@@ -117,19 +173,22 @@ $cart_count = $cart_count_row['total_quantity'] ?? 0;
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <link rel="stylesheet" href="site-header.css">
+    <link rel="stylesheet" href="site-theme.css">
     <title>Giỏ Hàng - TD Sport Store HUMG</title>
     <link rel="stylesheet" href="style.css">
+    <link rel="stylesheet" href="cart-payment.css">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
     <style>
         /* Kế thừa style từ index.php */
         :root {
-            --primary-blue: #1f5fff;
+            --primary-blue: #f50d24ff;
             --primary-red: #e10600;
             --dark-bg: #0d0d0d;
             --card-bg: #111;
             --text-light: #f0f0f0;
             --text-gray: #aaa;
-            --gradient-blue: linear-gradient(135deg, #1f5fff 0%, #0a3d9f 100%);
+            --gradient-blue: linear-gradient(135deg, #f10e0eff 0%, #e61a31ff 100%);
             --gradient-red: linear-gradient(135deg, #e10600 0%, #a80000 100%);
         }
         
@@ -684,67 +743,10 @@ $cart_count = $cart_count_row['total_quantity'] ?? 0;
     </style>
     <!-- Favicon -->
 
-<body>
+</head>
+<body class="site-layout">
     
-<!-- HEADER -->
-<header>
-    <div class="header-container">
-        <!-- Logo + Menu -->
-        <nav class="danhmuc">
-            <img class="logo" src="images/logo_shoop.png" alt="TD logo" width="100px">
-            <ul class="danhmuc-danhsach">
-                <li class="danhmuc-lienket"><a href="index.php"><i class="fas fa-home"></i> Trang chủ</a></li>
-                <li class="danhmuc-lienket"><a href="products.php"><i class="fas fa-box"></i> Sản Phẩm</a></li>
-                <li class="danhmuc-lienket"><a href="index.php#sale"><i class="fas fa-tag"></i> Giảm giá</a></li>
-                <li class="danhmuc-lienket"><a href="index.php#highlight"><i class="fas fa-star"></i> Nổi Bật</a></li>
-            </ul>
-        </nav>
-
-        <!-- Nút chức năng -->
-        <div class="chucnang">
-            <?php if(isset($_SESSION["username"]) && $_SESSION["username"] == "admin"): ?>
-                <!-- Ẩn giỏ hàng cho admin -->
-                <div class="chucnang-wrapper">
-                    <p class="welcome-text">
-                        Xin chào, <strong><?php echo $_SESSION["username"]; ?></strong>
-                    </p>
-                    <!-- Hai nút quản lý riêng biệt -->
-                    <button class="dangnhap" onclick="window.location='users.php'">
-                        <i class="fas fa-users"></i> Quản lý User
-                    </button>
-                    <button class="dangnhap" onclick="window.location='mau_giay.php'">
-                        <i class="fas fa-robot"></i> Quản lý Sản phẩm 
-                    </button>
-                    <button class="dangnhap" onclick="window.location='logout.php'">
-                        <i class="fas fa-sign-out-alt"></i> Đăng xuất
-                    </button>
-                </div>
-            <?php else: ?>
-                <!-- Hiển thị giỏ hàng cho người dùng thường -->
-                <div class="chucnang-wrapper">
-                    <button class="giohang" onclick="window.location='gio_hang.php'">
-                        <img src="images/cart.png" alt="" class="icon-cart" style="width: 20px; height: 20px;"> 
-                        <span>Giỏ hàng</span>
-                        <span class="cart-count" id="cartCount"><?php echo $cart_count; ?></span>
-                    </button>
-                    
-                    <?php if(isset($_SESSION["username"])): ?>
-                        <p class="welcome-text">
-                            Xin chào, <strong><?php echo $_SESSION["username"]; ?></strong>
-                        </p>
-                        <button class="dangnhap" onclick="window.location='logout.php'">
-                            <i class="fas fa-sign-out-alt"></i> Đăng xuất
-                        </button>
-                    <?php else: ?>
-                        <button class="dangnhap" onclick="window.location='login.php'">
-                            <i class="fas fa-sign-in-alt"></i> Đăng nhập
-                        </button>
-                    <?php endif; ?>
-                </div>
-            <?php endif; ?>
-        </div>
-    </div>
-</header>
+<?php require __DIR__ . '/site_header.php'; ?>
 
 <div class="container">
     <!-- Thông báo -->
@@ -758,7 +760,12 @@ $cart_count = $cart_count_row['total_quantity'] ?? 0;
     <div class="cart-header">
         <h1 class="cart-title">GIỎ HÀNG CỦA BẠN</h1>
         <p class="cart-subtitle">Kiểm tra và điều chỉnh số lượng sản phẩm trước khi thanh toán</p>
+        <a class="cart-orders-link" href="orders.php">Xem đơn hàng của tôi</a>
     </div>
+
+    <?php if ($paymentChoiceError !== ''): ?>
+        <p class="checkout-error" role="alert"><?= htmlspecialchars($paymentChoiceError) ?></p>
+    <?php endif; ?>
 
     <?php if(empty($cart_items)): ?>
         <div class="empty-cart">
@@ -836,7 +843,8 @@ $cart_count = $cart_count_row['total_quantity'] ?? 0;
                         <i class="fas fa-arrow-left"></i> TIẾP TỤC MUA SẮM
                     </a>
                     
-                    <button onclick="processCheckout()" class="btn btn-primary">
+                    <button type="button" id="openPaymentDialog" class="btn btn-primary"
+                            aria-haspopup="dialog" aria-controls="paymentDialog">
                         <i class="fas fa-credit-card"></i> THANH TOÁN NGAY
                     </button>
                     
@@ -849,79 +857,52 @@ $cart_count = $cart_count_row['total_quantity'] ?? 0;
     <?php endif; ?>
 </div>
 
-<!-- Modal thông báo thành công -->
-<div id="checkoutModal" class="modal" style="display: none; position: fixed; z-index: 9999; left: 0; top: 0; width: 100%; height: 100%; background-color: rgba(0,0,0,0.9); align-items: center; justify-content: center;">
-    <div class="modal-content" style="background: var(--card-bg); padding: 40px; border-radius: 15px; max-width: 500px; text-align: center; border: 2px solid var(--primary-blue); box-shadow: 0 20px 50px rgba(0,0,0,0.5);">
-        <div class="modal-icon" style="font-size: 4rem; color: #28a745; margin-bottom: 20px;">
-            <i class="fas fa-check-circle"></i>
-        </div>
-        <h2 style="color: white; margin-bottom: 15px; font-size: 2rem;">ĐẶT HÀNG THÀNH CÔNG!</h2>
-        <p style="color: var(--text-gray); margin-bottom: 25px; line-height: 1.6; font-size: 1.1rem;">
-            Cảm ơn bạn đã đặt hàng tại TD Sport Store. Đơn hàng của bạn đã được xác nhận và sẽ được giao trong vòng 24h.
-        </p>
-        <p style="color: var(--text-light); font-weight: bold; margin-bottom: 25px; font-size: 1.2rem; background: rgba(31, 95, 255, 0.1); padding: 10px; border-radius: 8px;">
-            Mã đơn hàng: #<?php echo rand(1000, 9999) . rand(1000, 9999); ?>
-        </p>
-        <div style="display: flex; gap: 15px; justify-content: center;">
-            <button onclick="closeModal()" class="btn btn-secondary" style="padding: 12px 25px;">
-                <i class="fas fa-home"></i> VỀ TRANG CHỦ
-            </button>
-            <button onclick="continueShopping()" class="btn btn-primary" style="padding: 12px 25px;">
-                <i class="fas fa-shopping-bag"></i> TIẾP TỤC MUA SẮM
-            </button>
-        </div>
-    </div>
-</div>
+<?php if ($cart_items): ?>
+    <dialog class="payment-dialog" id="paymentDialog" aria-labelledby="paymentTitle" aria-describedby="paymentHelp">
+        <h2 id="paymentTitle">Chọn hình thức thanh toán</h2>
+        <p id="paymentHelp">Chọn phương thức để đặt hàng hoặc gửi yêu cầu xác nhận với cửa hàng.</p>
+        <p class="payment-total"><span>Tạm tính</span><strong><?= number_format($total, 0, ',', '.') ?> ₫</strong></p>
+
+        <form action="gio_hang.php" method="post">
+            <input type="hidden" name="payment_choice_token" value="<?= htmlspecialchars($_SESSION['payment_choice_token']) ?>">
+            <fieldset class="payment-options">
+                <legend>Phương thức thanh toán</legend>
+                <?php foreach (PAYMENT_METHODS as $method => [$label, $icon, $description]): ?>
+                    <?php $enabled = payment_available($method, $paymentConfig); ?>
+                    <label class="payment-option">
+                        <input type="radio" name="payment" value="<?= $method ?>" required
+                               <?= $method === 'cod' ? 'checked' : '' ?>>
+                        <i class="fas <?= $icon ?>" aria-hidden="true"></i>
+                        <span>
+                            <strong><?= htmlspecialchars($label) ?></strong>
+                            <small><?= $enabled ? htmlspecialchars($description) : 'Gửi yêu cầu để cửa hàng xác nhận và hướng dẫn thanh toán.' ?></small>
+                        </span>
+                    </label>
+                <?php endforeach; ?>
+            </fieldset>
+            <div class="payment-actions">
+                <button type="button" id="closePaymentDialog">Quay lại</button>
+                <button class="payment-continue" type="submit">Tiếp tục</button>
+            </div>
+        </form>
+    </dialog>
+<?php endif; ?>
 
 <!-- FOOTER -->
 <footer class="footer">
     <div class="footer_text">
         <p>TD Sport Store HUMG © 2025 - All Rights Reserved</p>
-        <p style="margin-top: 10px; font-size: 12px; color: #888;">
+        <p style="margin-top: 10px; font-size: 12px; color: var(--site-footer-muted);">
             Địa chỉ: Trường Đại học Mỏ - Địa chất | Hotline: 0333312003 | Email: TD-Sport-store@humg.vn
         </p>
     </div>
 </footer>
 
 <script>
-    // Hàm xử lý thanh toán
-    function processCheckout() {
-        if (<?php echo empty($cart_items) ? 'true' : 'false'; ?>) {
-            alert('Giỏ hàng của bạn đang trống!');
-            return;
-        }
-        
-        // Hiển thị modal thông báo thành công
-        document.getElementById('checkoutModal').style.display = 'flex';
-        
-        // Xóa giỏ hàng sau khi thanh toán
-        fetch('xoa_hang.php')
-            .then(response => response.json())
-            .then(data => {
-                console.log('Cart cleared after checkout');
-                updateCartCount();
-            })
-            .catch(error => {
-                console.error('Error:', error);
-            });
-    }
-    
-    function closeModal() {
-        document.getElementById('checkoutModal').style.display = 'none';
-        window.location.href = 'index.php';
-    }
-    
-    function continueShopping() {
-        document.getElementById('checkoutModal').style.display = 'none';
-        window.location.href = 'products.php';
-    }
-    
-    // Đóng modal khi click ra ngoài
-    window.onclick = function(event) {
-        var modal = document.getElementById('checkoutModal');
-        if (event.target == modal) {
-            closeModal();
-        }
+    const paymentDialog = document.getElementById('paymentDialog');
+    if (paymentDialog) {
+        document.getElementById('openPaymentDialog').addEventListener('click', () => paymentDialog.showModal());
+        document.getElementById('closePaymentDialog').addEventListener('click', () => paymentDialog.close());
     }
     
     // Cập nhật số lượng sản phẩm
@@ -959,7 +940,7 @@ $cart_count = $cart_count_row['total_quantity'] ?? 0;
     
     // Cập nhật số lượng giỏ hàng trong header
     function updateCartCount() {
-        fetch('get_cart_count.php')
+        fetch('lay_so_luong_hang.php')
             .then(response => response.json())
             .then(data => {
                 if (document.getElementById('cartCount')) {
@@ -973,22 +954,6 @@ $cart_count = $cart_count_row['total_quantity'] ?? 0;
 </script>
 
 <style>
-    /* Thêm style cho modal */
-    .modal-content {
-        animation: modalAppear 0.3s ease-out;
-    }
-    
-    @keyframes modalAppear {
-        from {
-            opacity: 0;
-            transform: translateY(-30px) scale(0.9);
-        }
-        to {
-            opacity: 1;
-            transform: translateY(0) scale(1);
-        }
-    }
-    
     /* Thêm hiệu ứng cho nút thanh toán */
     .btn-primary {
         position: relative;

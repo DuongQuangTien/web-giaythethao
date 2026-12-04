@@ -1,6 +1,8 @@
 <?php
 session_start();
 include "db.php";
+require_once __DIR__ . '/product_groups.php';
+require_once __DIR__ . '/product_media.php';
 
 // Chỉ admin mới xem được
 if (!isset($_SESSION["username"]) || $_SESSION["username"] != "admin") {
@@ -32,66 +34,50 @@ if (isset($_GET['id']) && is_numeric($_GET['id'])) {
 // Xử lý form cập nhật sản phẩm
 if ($_SERVER["REQUEST_METHOD"] == "POST" && isset($_POST['update'])) {
     $product_id = intval($_POST['id']);
-    $name = mysqli_real_escape_string($conn, $_POST['name']);
-    $price = mysqli_real_escape_string($conn, $_POST['price']);
-    $category = mysqli_real_escape_string($conn, $_POST['category']);
-    $description = mysqli_real_escape_string($conn, $_POST['description']);
-    $type = mysqli_real_escape_string($conn, $_POST['type']);
+    $name = trim((string) filter_input(INPUT_POST, 'name'));
+    $price = (string) filter_input(INPUT_POST, 'price');
+    $category = trim((string) filter_input(INPUT_POST, 'category'));
+    $description = trim((string) filter_input(INPUT_POST, 'description'));
+    $selectedProductGroup = (string) ($_POST['product_group'] ?? $product['product_group'] ?? 'shoes');
+    $selectedShoeType = (string) ($_POST['type'] ?? '');
+    $type = $selectedProductGroup === 'shoes' && isset(SHOE_TYPES[$selectedShoeType]) ? $selectedShoeType : null;
+    if (!isset(PRODUCT_GROUPS[$selectedProductGroup])) {
+        $message = 'Vui lòng chọn nhóm sản phẩm hợp lệ.';
+    }
     $is_featured = isset($_POST['is_featured']) ? 1 : 0;
     $is_sale = isset($_POST['is_sale']) ? 1 : 0;
-    $old_price = isset($_POST['old_price']) && !empty($_POST['old_price']) ? mysqli_real_escape_string($conn, $_POST['old_price']) : NULL;
+    $old_price = filter_input(INPUT_POST, 'old_price') ?: null;
+    if ($is_sale && (!is_numeric($old_price) || $old_price <= $price)) {
+        $message = 'Giá gốc phải lớn hơn giá bán khi giảm giá.';
+    }
     
     // Lấy thông tin sản phẩm hiện tại
     $sql_current = "SELECT image FROM products WHERE id = $product_id";
     $result_current = mysqli_query($conn, $sql_current);
     $current_product = mysqli_fetch_assoc($result_current);
-    $current_image = $current_product['image'];
+    $current_image = $current_product['image'] ?? null;
+    if (!$current_product) {
+        $message = 'Không tìm thấy sản phẩm cần cập nhật.';
+    }
     
     // Xử lý upload ảnh mới
     $image_name = $current_image; // Giữ ảnh cũ nếu không upload ảnh mới
     
-    if (isset($_FILES['image']) && $_FILES['image']['error'] == 0) {
-        $allowed_types = ['image/jpeg', 'image/jpg', 'image/png', 'image/gif', 'image/webp'];
-        $file_type = $_FILES['image']['type'];
-        
-        if (in_array($file_type, $allowed_types)) {
-            // Xóa ảnh cũ nếu không phải ảnh mặc định
-            if ($current_image != "default_product.jpg" && file_exists("images/" . $current_image)) {
-                unlink("images/" . $current_image);
-            }
-            
-            // Tạo tên file độc nhất
-            $file_ext = pathinfo($_FILES['image']['name'], PATHINFO_EXTENSION);
-            $image_name = uniqid() . '_' . time() . '.' . $file_ext;
-            $upload_path = 'images/' . $image_name;
-            
-            // Upload file
-            if (move_uploaded_file($_FILES['image']['tmp_name'], $upload_path)) {
-                // Thành công
-            } else {
-                $message = "Lỗi khi upload ảnh!";
-                $image_name = $current_image; // Giữ lại ảnh cũ nếu upload thất bại
-            }
-        } else {
-            $message = "Chỉ chấp nhận file ảnh (JPEG, JPG, PNG, GIF, WEBP)!";
+    if ($message === '' && ($_FILES['image']['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_NO_FILE) {
+        try {
+            $image_name = save_product_upload($_FILES['image']);
+        } catch (RuntimeException $exception) {
+            $message = $exception->getMessage();
         }
     }
     
     // Nếu không có lỗi, cập nhật database
     if (empty($message)) {
-        $sql = "UPDATE products SET 
-                name = '$name', 
-                price = '$price', 
-                category = '$category', 
-                image = '$image_name', 
-                description = '$description', 
-                old_price = " . ($old_price ? "'$old_price'" : "NULL") . ", 
-                type = '$type', 
-                is_featured = '$is_featured', 
-                is_sale = '$is_sale' 
-                WHERE id = $product_id";
-        
-        if (mysqli_query($conn, $sql)) {
+        $sql = 'UPDATE products SET name = ?, price = ?, category = ?, image = ?, description = ?,
+                old_price = ?, type = ?, is_featured = ?, is_sale = ?, product_group = ? WHERE id = ?';
+
+        try {
+            $conn->execute_query($sql, [$name, $price, $category, $image_name, $description, $old_price, $type, $is_featured, $is_sale, $selectedProductGroup, $product_id]);
             $message = "Cập nhật sản phẩm thành công!";
             $success = true;
             
@@ -99,8 +85,11 @@ if ($_SERVER["REQUEST_METHOD"] == "POST" && isset($_POST['update'])) {
             $sql = "SELECT * FROM products WHERE id = $product_id";
             $result = mysqli_query($conn, $sql);
             $product = mysqli_fetch_assoc($result);
-        } else {
-            $message = "Lỗi: " . mysqli_error($conn);
+        } catch (mysqli_sql_exception $exception) {
+            $message = 'Chưa lưu được thay đổi. Vui lòng thử lại.';
+        }
+        if ($image_name !== $current_image) {
+            delete_unused_product_upload($conn, $success ? $current_image : $image_name);
         }
     }
 }
@@ -114,14 +103,10 @@ if (isset($_GET['action']) && $_GET['action'] == 'delete' && isset($_GET['id']))
     $result_img = mysqli_query($conn, $sql_img);
     $product_img = mysqli_fetch_assoc($result_img);
     
-    // Xóa ảnh nếu không phải ảnh mặc định
-    if ($product_img['image'] != "default_product.jpg" && file_exists("images/" . $product_img['image'])) {
-        unlink("images/" . $product_img['image']);
-    }
-    
     // Xóa sản phẩm từ database
     $sql_delete = "DELETE FROM products WHERE id = $product_id";
     if (mysqli_query($conn, $sql_delete)) {
+        delete_unused_product_upload($conn, $product_img['image'] ?? null);
         header("Location: mau_giay.php?message=Xóa sản phẩm thành công&success=true");
         exit();
     } else {
@@ -135,6 +120,8 @@ if (isset($_GET['action']) && $_GET['action'] == 'delete' && isset($_GET['id']))
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <link rel="stylesheet" href="site-header.css">
+    <link rel="stylesheet" href="site-theme.css">
     <title>Chỉnh sửa Sản Phẩm - TD Sport Store</title>
     <link rel="stylesheet" href="style.css">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
@@ -586,52 +573,9 @@ if (isset($_GET['action']) && $_GET['action'] == 'delete' && isset($_GET['id']))
     <!-- Favicon -->
 
 </head>
-<body>
+<body class="site-layout site-admin-page">
 
-<!-- HEADER GIỐNG INDEX.PHP -->
-<header>
-    <div class="header-container">
-        <!-- Logo + Menu -->
-        <nav class="danhmuc">
-            <img class="logo" src="images/logo_shoop.png" alt="TD logo" width="100px">
-            <ul class="danhmuc-danhsach">
-                <li class="danhmuc-lienket"><a href="index.php"><i class="fas fa-home"></i> Trang chủ</a></li>
-                <li class="danhmuc-lienket"><a href="products.php"><i class="fas fa-box"></i> Sản Phẩm</a></li>
-            </ul>
-        </nav>
-
-        <!-- Nút chức năng -->
-        <div class="chucnang">
-            <!-- <button class="giohang" onclick="window.location='cart.php'">
-                <img src="images/cart.png" alt="" class="icon-cart"> Giỏ hàng
-                <span class="cart-count" id="cartCount">0</span>
-            </button> -->
-            <div class="chucnang">
-                <?php if(isset($_SESSION["username"])): ?>
-                    <p style="color:white; margin-right:10px;">
-                        Xin chào, <strong><?php echo $_SESSION["username"]; ?></strong>
-                    </p>
-                    <?php if($_SESSION["username"] == "admin"): ?>
-                        <!-- Hai nút quản lý riêng biệt -->
-                        <button class="dangnhap" onclick="window.location='users.php'">
-                            <i class="fas fa-users"></i> Quản lý User
-                        </button>
-                        <button class="dangnhap" onclick="window.location='mau_giay.php'">
-                            <i class="fas fa-robot"></i> Quản lý Sản Phẩm
-                        </button>
-                    <?php endif; ?>
-                    <button class="dangnhap" onclick="window.location='logout.php'">
-                        <i class="fas fa-sign-out-alt"></i> Đăng xuất
-                    </button>
-                <?php else: ?>
-                    <button class="dangnhap" onclick="window.location='login.php'">
-                        <i class="fas fa-sign-in-alt"></i> Đăng nhập
-                    </button>
-                <?php endif; ?>
-            </div>
-        </div>
-    </div>
-</header>
+<?php require __DIR__ . '/site_header.php'; ?>
 
 <!-- MAIN CONTENT -->
 <div class="main-content">
@@ -676,23 +620,17 @@ if (isset($_GET['action']) && $_GET['action'] == 'delete' && isset($_GET['id']))
                         </div>
                         
                         <div class="form-group">
-                            <label for="category" class="required">Danh mục</label>
+                            <label for="category" class="required">Thương hiệu hoặc phân loại</label>
                             <input type="text" id="category" name="category" class="form-control" required 
                                    value="<?php echo htmlspecialchars($product['category']); ?>"
-                                   placeholder="VD: Kamito,Mizuno, Vapor.">
+                                   placeholder="Ví dụ: Mizuno, áo tập, bóng đá">
                         </div>
                         
-                        <div class="form-group">
-                            <label for="type" class="required">Loại</label>
-                            <select id="type" name="type" class="form-control" required>
-                                <option value="">-- Chọn loại --</option>
-                                <option value="HG" <?php echo $product['type'] == 'HG' ? 'selected' : ''; ?>>Mizuno</option>
-                                <option value="MG" <?php echo $product['type'] == 'MG' ? 'selected' : ''; ?>>Kamito</option>
-                                <option value="RG" <?php echo $product['type'] == 'RG' ? 'selected' : ''; ?>>Vapor</option>
-                                <option value="PG" <?php echo $product['type'] == 'PG' ? 'selected' : ''; ?>>Nike</option>
-                                <option value="SD" <?php echo $product['type'] == 'SD' ? 'selected' : ''; ?>>soccer </option>
-                            </select>
-                        </div>
+                        <?php
+                        $selectedProductGroup = $selectedProductGroup ?? $product['product_group'];
+                        $selectedShoeType = $selectedShoeType ?? $product['type'];
+                        require __DIR__ . '/product_group_fields.php';
+                        ?>
                     </div>
                     
                     <div class="form-col">
@@ -818,7 +756,7 @@ if (isset($_GET['action']) && $_GET['action'] == 'delete' && isset($_GET['id']))
 <footer class="footer">
     <div class="footer_text">
         <p>TD Sport Store HUMG © 2025 - All Rights Reserved</p>
-        <p style="margin-top: 10px; font-size: 12px; color: #888;">
+        <p style="margin-top: 10px; font-size: 12px; color: var(--site-footer-muted);">
             Địa chỉ: Trường Đại học Mỏ - Địa chất | Hotline: 0333312003 | Email: TD-Sport-store@humg.vn
         </p>
     </div>

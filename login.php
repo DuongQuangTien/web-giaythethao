@@ -1,21 +1,39 @@
 <?php
 session_start();
-include("db.php");
+require_once 'db.php';
 
-if(isset($_POST['username']) && isset($_POST['password'])){
-    $u = $_POST['username'];
-    $p = $_POST['password'];
+$reviewProduct = filter_input(
+    $_SERVER['REQUEST_METHOD'] === 'POST' ? INPUT_POST : INPUT_GET,
+    'review_product',
+    FILTER_VALIDATE_INT,
+    ['options' => ['min_range' => 1]]
+);
 
-    $sql = "SELECT * FROM users WHERE username='$u' AND password='$p'";
-    $result = mysqli_query($conn, $sql);
+if (isset($_POST['username'], $_POST['password'])) {
+    $username = filter_input(INPUT_POST, 'username') ?? '';
+    $password = filter_input(INPUT_POST, 'password') ?? '';
+    $lookup = $conn->prepare(
+        'SELECT password, password = ? AS legacy_password_matches FROM users WHERE userName = ?'
+    );
+    $lookup->bind_param('ss', $password, $username);
+    $lookup->execute();
+    $users = $lookup->get_result();
 
-    if(mysqli_num_rows($result) > 0){
-        $_SESSION['username'] = $u;
-        header("location: index.php");
-        exit;
-    } else {
-        $error_msg = "Sai tên đăng nhập hoặc mật khẩu!";
+    while ($user = $users->fetch_assoc()) {
+        $storedPassword = $user['password'];
+        $matches = password_get_info($storedPassword)['algo'] === null
+            ? (bool) $user['legacy_password_matches']
+            : password_verify($password, $storedPassword);
+        if ($matches) {
+            session_regenerate_id(true);
+            $_SESSION['username'] = $username;
+            $returnUrl = $reviewProduct ? 'products_detail.php?id=' . $reviewProduct . '#review-form' : 'index.php';
+            header('Location: ' . $returnUrl);
+            exit;
+        }
     }
+
+    $error_msg = 'Sai tên đăng nhập hoặc mật khẩu!';
 }
 ?>
 <!DOCTYPE html>
@@ -23,17 +41,19 @@ if(isset($_POST['username']) && isset($_POST['password'])){
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <link rel="stylesheet" href="site-header.css">
+    <link rel="stylesheet" href="site-theme.css">
     <title>Đăng nhập - TD Sport Store HUMG</title>
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
     <style>
         :root {
-            --primary-blue: #1f5fff;
+            --primary-blue: #f5ed11d0;
             --primary-red: #e10600;
-            --dark-bg: #0d0d0d;
+            --dark-bg: #f7f7f4dd;
             --card-bg: #111;
             --text-light: #f0f0f0;
             --text-gray: #aaa;
-            --gradient-blue: linear-gradient(135deg, #1f5fff 0%, #0a3d9f 100%);
+            --gradient-blue: linear-gradient(135deg, #f0f414ff 0%, #fcf807ee 100%);
             --gradient-red: linear-gradient(135deg, #e10600 0%, #a80000 100%);
         }
 
@@ -124,16 +144,22 @@ if(isset($_POST['username']) && isset($_POST['password'])){
         }
     </style>
 </head>
-<body>
-    <div class="login-container">
-        <h1>Đăng nhập</h1>
-        <?php if(isset($error_msg)) echo "<p class='error-msg'>$error_msg</p>"; ?>
-        <form action="login.php" method="post">
-            <input type="text" name="username" placeholder="Tên đăng nhập" required><br>
-            <input type="password" name="password" placeholder="Mật khẩu" required><br>
-            <input type="submit" value="Đăng nhập">
-        </form>
-        <p><a href="register.php">Chưa có tài khoản? Đăng ký</a></p>
-    </div>
+<body class="site-layout site-auth-page">
+<?php require __DIR__ . '/site_header.php'; ?>
+    <main class="site-auth-content">
+        <div class="login-container">
+            <h1>Đăng nhập</h1>
+            <?php if(isset($error_msg)) echo "<p class='error-msg'>$error_msg</p>"; ?>
+            <form action="login.php" method="post">
+                <?php if ($reviewProduct): ?>
+                    <input type="hidden" name="review_product" value="<?= $reviewProduct ?>">
+                <?php endif; ?>
+                <input type="text" name="username" placeholder="Tên đăng nhập" required><br>
+                <input type="password" name="password" placeholder="Mật khẩu" required><br>
+                <input type="submit" value="Đăng nhập">
+            </form>
+            <p><a href="register.php">Chưa có tài khoản? Đăng ký</a></p>
+        </div>
+    </main>
 </body>
 </html>

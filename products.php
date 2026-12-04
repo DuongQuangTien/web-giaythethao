@@ -1,25 +1,94 @@
 <?php
-session_start();
 include "db.php";
+require_once __DIR__ . '/product_groups.php';
+require_once __DIR__ . '/product_reviews.php';
 
-$type_filter = isset($_GET['type']) ? $_GET['type'] : '';
+$type_filter = (string) filter_input(INPUT_GET, 'type');
+$groupFilter = (string) filter_input(INPUT_GET, 'group');
+$groupFilter = isset(PRODUCT_GROUPS[$groupFilter]) ? $groupFilter : '';
+if ($type_filter !== 'SALE' && !isset(SHOE_TYPES[$type_filter])) {
+    $type_filter = '';
+}
+if ($groupFilter === '' && isset(SHOE_TYPES[$type_filter])) {
+    $groupFilter = 'shoes';
+}
+if ($groupFilter !== 'shoes' && $type_filter !== 'SALE') {
+    $type_filter = '';
+}
+$term = trim((string) filter_input(INPUT_GET, 'q'));
+$catalogSearchTerm = preg_match('/\A.{1,120}/us', $term, $match) ? $match[0] : '';
+$conditions = [];
+$params = [];
+$orderBy = 'id DESC';
+$page_title = PRODUCT_GROUPS[$groupFilter]['name'] ?? 'Tất cả sản phẩm';
 
-// Xây dựng câu truy vấn
-if (!empty($type_filter)) {
-    if ($type_filter == 'SALE') {
-        // Lọc sản phẩm đang giảm giá
-        $sql = "SELECT * FROM products WHERE is_sale = 1 AND old_price IS NOT NULL ORDER BY (old_price - price) DESC";
-        $page_title = "Sản phẩm đang giảm giá";
-    } else {
-        $sql = "SELECT * FROM products WHERE type = '$type_filter' ORDER BY id DESC";
-        $page_title = "Sản phẩm " . $type_filter;
-    }
-} else {
-    $sql = "SELECT * FROM products ORDER BY id DESC";
-    $page_title = "Tất cả sản phẩm";
+if ($groupFilter !== '') {
+    $conditions[] = 'product_group = ?';
+    $params[] = $groupFilter;
 }
 
-$result = mysqli_query($conn, $sql);
+if ($type_filter === 'SALE') {
+    $conditions[] = 'is_sale = 1 AND old_price IS NOT NULL';
+    $orderBy = '(old_price - price) DESC';
+    $page_title = 'Sản phẩm đang giảm giá';
+} elseif ($type_filter !== '') {
+    $conditions[] = 'type = ?';
+    $params[] = $type_filter;
+    $page_title = 'Sản phẩm ' . $type_filter;
+}
+
+$searchCondition = '';
+$searchParams = [];
+if ($catalogSearchTerm !== '') {
+    $words = preg_split('/\s+/u', $catalogSearchTerm, -1, PREG_SPLIT_NO_EMPTY);
+    $searchConditions = [];
+    foreach ($words as $word) {
+        $searchConditions[] = '(LOCATE(?, name) > 0 OR LOCATE(?, category) > 0)';
+        $searchParams[] = $word;
+        $searchParams[] = $word;
+    }
+    $searchCondition = implode(' AND ', $searchConditions);
+}
+if ($searchCondition !== '') {
+    $conditions[] = $searchCondition;
+    $page_title = 'Kết quả tìm kiếm';
+}
+
+$where = $conditions ? ' WHERE ' . implode(' AND ', $conditions) : '';
+$queryParams = array_merge($params, $searchParams);
+
+if (filter_input(INPUT_GET, 'format') === 'suggestions') {
+    $result = $conn->execute_query(
+        'SELECT id, name, image, price FROM products' . $where . ' ORDER BY ' . $orderBy . ' LIMIT 6',
+        $queryParams
+    );
+    $suggestions = [];
+    while ($product = $result->fetch_assoc()) {
+        $image = basename($product['image'] ?? '');
+        $suggestions[] = [
+            'id' => (int) $product['id'],
+            'name' => $product['name'],
+            'image' => $image !== '' && is_file(__DIR__ . '/images/' . $image)
+                ? 'images/' . rawurlencode($image)
+                : null,
+            'price' => number_format($product['price'], 0, ',', '.') . ' ₫',
+        ];
+    }
+    header('Content-Type: application/json; charset=UTF-8');
+    echo json_encode($suggestions, JSON_INVALID_UTF8_SUBSTITUTE);
+    exit;
+}
+
+session_start();
+$result = $conn->execute_query(PRODUCTS_WITH_REVIEW_SUMMARY . $where . ' ORDER BY ' . $orderBy, $queryParams);
+
+$filterUrl = static function (string $group, string $type, string $searchTerm): string {
+    $query = http_build_query(array_filter(
+        ['group' => $group, 'type' => $type, 'q' => $searchTerm],
+        static fn ($value) => $value !== ''
+    ));
+    return htmlspecialchars($query === '' ? 'products.php' : 'products.php?' . $query);
+};
 ?>
 
 <!DOCTYPE html>
@@ -27,19 +96,21 @@ $result = mysqli_query($conn, $sql);
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title><?php echo $page_title; ?> TD Sport Store</title>
+    <link rel="stylesheet" href="site-header.css">
+    <link rel="stylesheet" href="site-theme.css">
+    <title><?= htmlspecialchars($page_title) ?> TD Sport Store</title>
     <link rel="stylesheet" href="style.css">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
     <style>
         /* ===== CUSTOM STYLES FOR PRODUCTS PAGE ===== */
         :root {
-            --primary-blue: #1f5fff;
+            --primary-blue: #1df56cff;
             --primary-red: #e10600;
             --dark-bg: #0d0d0d;
             --card-bg: #111;
             --text-light: #f0f0f0;
             --text-gray: #aaa;
-            --gradient-blue: linear-gradient(135deg, #1f5fff 0%, #0a3d9f 100%);
+            --gradient-blue: linear-gradient(135deg, #f5212fff 0%, #f21321ff 100%);
             --gradient-red: linear-gradient(135deg, #e10600 0%, #a80000 100%);
         }
         
@@ -122,7 +193,7 @@ $result = mysqli_query($conn, $sql);
         }
         
         .dangnhap {
-            background: linear-gradient(135deg, #1f5fff 0%, #0a3d9f 100%);
+            background: linear-gradient(135deg, #e81115ff 0%, #e82727ff 100%);
             color: white;
         }
         
@@ -218,6 +289,12 @@ $result = mysqli_query($conn, $sql);
             margin-bottom: 40px;
             box-shadow: 0 10px 30px rgba(0,0,0,0.5);
             border: 2px solid #222;
+        }
+
+        .shoe-filters {
+            margin-top: 14px;
+            padding-top: 14px;
+            border-top: 1px solid var(--site-line);
         }
         
         .filter-title {
@@ -358,6 +435,30 @@ $result = mysqli_query($conn, $sql);
         
         .product-info {
             padding: 20px;
+        }
+
+        .catalog-review-link {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            gap: 4px 8px;
+            margin: 5px 0 12px;
+            color: var(--site-accent);
+            font: 650 0.82rem "Segoe UI", system-ui, sans-serif;
+        }
+
+        .catalog-review-link .review-rating {
+            margin: 0;
+        }
+
+        .catalog-review-link:hover .catalog-review-label {
+            color: var(--site-accent);
+            text-decoration: underline;
+        }
+
+        .catalog-review-link:focus-visible {
+            outline: 2px solid var(--site-accent);
+            outline-offset: 2px;
         }
         
         .product-name {
@@ -583,66 +684,9 @@ $result = mysqli_query($conn, $sql);
     </style>
 
 </head>
-<body>
+<body class="site-layout">
 
-    <!-- HEADER (giống hệt index.php) -->
-    <header>
-        <div class="header-container">
-            <!-- Logo + Menu -->
-            <nav class="danhmuc">
-                <img class="logo" src="images/logo_shoop.png" alt="TD logo" width="100px">
-                <ul class="danhmuc-danhsach">
-                    <li class="danhmuc-lienket"><a href="index.php"><i class="fas fa-home"></i> Trang chủ</a></li>
-                    <li class="danhmuc-lienket"><a href="products.php" style="color:#1f5fff;"><i class="fas fa-box"></i> Sản Phẩm</a></li>
-                    <li class="danhmuc-lienket"><a href="index.php#highlight"><i class="fas fa-star"></i> Nổi Bật</a></li>
-                    <li class="danhmuc-lienket"><a href="index.php#sale"><i class="fas fa-tag"></i> Giảm giá</a></li>
-                </ul>
-            </nav>
-            
-            <div class="chucnang">
-                <?php if(isset($_SESSION["username"]) && $_SESSION["username"] == "admin"): ?>
-                    <!-- Ẩn giỏ hàng cho admin -->
-                    <div class="chucnang-wrapper">
-                        <p class="welcome-text">
-                            Xin chào, <strong><?php echo $_SESSION["username"]; ?></strong>
-                        </p>
-                        <!-- Hai nút quản lý riêng biệt -->
-                        <button class="dangnhap" onclick="window.location='users.php'">
-                            <i class="fas fa-users"></i> Quản lý User
-                        </button>
-                        <button class="dangnhap" onclick="window.location='mau_giay.php'">
-                            <i class="fas fa-robot"></i> Quản lý Models
-                        </button>
-                        <button class="dangnhap" onclick="window.location='logout.php'">
-                            <i class="fas fa-sign-out-alt"></i> Đăng xuất
-                        </button>
-                    </div>
-                <?php else: ?>
-                    <!-- Hiển thị giỏ hàng cho người dùng thường -->
-                    <div class="chucnang-wrapper">
-                        <button class="giohang" onclick="window.location='gio_hang.php'">
-                            <img src="images/cart.png" alt="" class="icon-cart" style="width: 20px; height: 20px;"> 
-                            <span>Giỏ hàng</span>
-                            <span class="cart-count" id="cartCount">0</span>
-                        </button>
-                        
-                        <?php if(isset($_SESSION["username"])): ?>
-                            <p class="welcome-text">
-                                Xin chào, <strong><?php echo $_SESSION["username"]; ?></strong>
-                            </p>
-                            <button class="dangnhap" onclick="window.location='logout.php'">
-                                <i class="fas fa-sign-out-alt"></i> Đăng xuất
-                            </button>
-                        <?php else: ?>
-                            <button class="dangnhap" onclick="window.location='login.php'">
-                                <i class="fas fa-sign-in-alt"></i> Đăng nhập
-                            </button>
-                        <?php endif; ?>
-                    </div>
-                <?php endif; ?>
-            </div>
-        </div>
-    </header>
+    <?php require __DIR__ . '/site_header.php'; ?>
 
     <div class="products-container">
         <!-- Page Header -->
@@ -650,12 +694,15 @@ $result = mysqli_query($conn, $sql);
             <a href="index.php" class="back-to-home">
                 <i class="fas fa-arrow-left"></i> Quay lại trang chủ
             </a>
-            <h1 class="page-title"><?php echo $page_title; ?></h1>
+            <h1 class="page-title"><?= htmlspecialchars($page_title) ?></h1>
             <p class="page-subtitle">
-                <?php if(!empty($type_filter)): ?>
-                    Khám phá bộ sưu tập <?php echo $type_filter; ?> chính hãng từ Bandai. Chất lượng vượt trội, thiết kế đỉnh cao.
+                <?php if ($catalogSearchTerm !== ''): ?>
+                    <?= $result->num_rows ?> sản phẩm cho “<?= htmlspecialchars($catalogSearchTerm) ?>”
+                    <a href="<?= $filterUrl($groupFilter, $type_filter, '') ?>">Xóa tìm kiếm</a>
+                <?php elseif ($groupFilter !== ''): ?>
+                    <?= htmlspecialchars(PRODUCT_GROUPS[$groupFilter]['description']) ?>
                 <?php else: ?>
-                    Toàn bộ giày chính hãng từ các phân khúc Mizuno, Kamito, Nike, Vapor. Sản phẩm đa dạng, giá cả hợp lý.
+                    Giày đá bóng, quần áo và dụng cụ cho buổi tập và trận đấu.
                 <?php endif; ?>
             </p>
         </div>
@@ -663,60 +710,62 @@ $result = mysqli_query($conn, $sql);
         <!-- Bộ lọc -->
         <div class="filter-section">
             <div class="filter-title">
-                <i class="fas fa-filter"></i> Lọc theo danh mục
+                <i class="fas fa-filter" aria-hidden="true"></i> Danh mục sản phẩm
             </div>
             <div class="filter-buttons">
                 <?php
-                // Lấy số lượng sản phẩm theo từng loại
-                $count_sql = "SELECT type, COUNT(*) as count FROM products GROUP BY type";
-                $count_result = mysqli_query($conn, $count_sql);
-                $counts = [];
-                while($row = mysqli_fetch_assoc($count_result)) {
-                    $counts[$row['type']] = $row['count'];
+                $countSql = 'SELECT product_group, type, COUNT(*) AS count,
+                             SUM(CASE WHEN is_sale = 1 AND old_price IS NOT NULL THEN 1 ELSE 0 END) AS sale_count
+                             FROM products';
+                if ($searchCondition !== '') {
+                    $countSql .= ' WHERE ' . $searchCondition;
                 }
-                
-                // Lấy số lượng sản phẩm đang giảm giá
-                $sale_sql = "SELECT COUNT(*) as sale_count FROM products WHERE is_sale = 1 AND old_price IS NOT NULL";
-                $sale_result = mysqli_query($conn, $sale_sql);
-                $sale_count = 0;
-                if ($sale_result && $row = mysqli_fetch_assoc($sale_result)) {
-                    $sale_count = $row['sale_count'];
+                $countResult = $conn->execute_query($countSql . ' GROUP BY product_group, type', $searchParams);
+                $shoeCounts = [];
+                $groupCounts = [];
+                $saleCounts = [];
+                while ($row = $countResult->fetch_assoc()) {
+                    $group = $row['product_group'];
+                    $groupCounts[$group] = ($groupCounts[$group] ?? 0) + $row['count'];
+                    $saleCounts[$group] = ($saleCounts[$group] ?? 0) + $row['sale_count'];
+                    if ($group === 'shoes') {
+                        $shoeCounts[$row['type']] = $row['count'];
+                    }
                 }
-                
-                $total_sql = "SELECT COUNT(*) as total FROM products";
-                $total_result = mysqli_query($conn, $total_sql);
-                $total = mysqli_fetch_assoc($total_result)['total'];
+                $saleFilter = $type_filter === 'SALE' ? 'SALE' : '';
+                $tabCounts = $saleFilter ? $saleCounts : $groupCounts;
+                $saleCount = $groupFilter === '' ? array_sum($saleCounts) : ($saleCounts[$groupFilter] ?? 0);
                 ?>
-                
-                <a href="products.php" class="filter-btn <?php echo empty($type_filter) ? 'active' : ''; ?>">
-                    <i class="fas fa-boxes"></i> Tất cả
-                    <span class="filter-count"><?php echo $total; ?></span>
+                <a href="<?= $filterUrl('', $saleFilter, $catalogSearchTerm) ?>" class="filter-btn <?= $groupFilter === '' ? 'active' : '' ?>">
+                    Tất cả
+                    <span class="filter-count"><?= array_sum($tabCounts) ?></span>
                 </a>
-                <a href="products.php?type=HG" class="filter-btn <?php echo $type_filter == 'HG' ? 'active' : ''; ?>">
-                    <i class="fas fa-robot"></i> Kamito
-                    <span class="filter-count"><?php echo $counts['HG'] ?? 0; ?></span>
-                </a>
-                <a href="products.php?type=MG" class="filter-btn <?php echo $type_filter == 'MG' ? 'active' : ''; ?>">
-                    <i class="fas fa-star"></i> Mizuno
-                    <span class="filter-count"><?php echo $counts['MG'] ?? 0; ?></span>
-                </a>
-                <a href="products.php?type=RG" class="filter-btn <?php echo $type_filter == 'RG' ? 'active' : ''; ?>">
-                    <i class="fas fa-cogs"></i> Vapor
-                    <span class="filter-count"><?php echo $counts['RG'] ?? 0; ?></span>
-                </a>
-                <a href="products.php?type=PG" class="filter-btn <?php echo $type_filter == 'PG' ? 'active' : ''; ?>">
-                    <i class="fas fa-crown"></i> soccer
-                    <span class="filter-count"><?php echo $counts['PG'] ?? 0; ?></span>
-                </a>
-                <a href="products.php?type=SD" class="filter-btn <?php echo $type_filter == 'SD' ? 'active' : ''; ?>">
-                    <i class="fas fa-smile"></i> Nike
-                    <span class="filter-count"><?php echo $counts['SD'] ?? 0; ?></span>
-                </a>
-                <a href="products.php?type=SALE" class="filter-btn sale <?php echo $type_filter == 'SALE' ? 'active' : ''; ?>">
-                    <i class="fas fa-fire"></i> Đang giảm giá
-                    <span class="filter-count"><?php echo $sale_count; ?></span>
+                <?php foreach (PRODUCT_GROUPS as $groupKey => $group): ?>
+                    <a href="<?= $filterUrl($groupKey, $saleFilter, $catalogSearchTerm) ?>"
+                       class="filter-btn <?= $groupFilter === $groupKey ? 'active' : '' ?>">
+                        <?= htmlspecialchars($group['name']) ?>
+                        <span class="filter-count"><?= $tabCounts[$groupKey] ?? 0 ?></span>
+                    </a>
+                <?php endforeach; ?>
+                <a href="<?= $filterUrl($groupFilter, $saleFilter ? '' : 'SALE', $catalogSearchTerm) ?>"
+                   class="filter-btn sale <?= $saleFilter ? 'active' : '' ?>">
+                    <i class="fas fa-fire" aria-hidden="true"></i> <?= $saleFilter ? 'Bỏ lọc giảm giá' : 'Đang giảm giá' ?>
+                    <span class="filter-count"><?= $saleCount ?></span>
                 </a>
             </div>
+            <?php if ($groupFilter === 'shoes' && !$saleFilter): ?>
+                <div class="filter-buttons shoe-filters">
+                    <a href="<?= $filterUrl('shoes', '', $catalogSearchTerm) ?>"
+                       class="filter-btn <?= $type_filter === '' ? 'active' : '' ?>">Tất cả giày</a>
+                    <?php foreach (SHOE_TYPES as $type => $label): ?>
+                        <a href="<?= $filterUrl('shoes', $type, $catalogSearchTerm) ?>"
+                           class="filter-btn <?= $type_filter === $type ? 'active' : '' ?>">
+                            <?= htmlspecialchars($label) ?>
+                            <span class="filter-count"><?= $shoeCounts[$type] ?? 0 ?></span>
+                        </a>
+                    <?php endforeach; ?>
+                </div>
+            <?php endif; ?>
         </div>
         
         <!-- Danh sách sản phẩm -->
@@ -730,7 +779,7 @@ $result = mysqli_query($conn, $sql);
                     
                     // Xử lý ảnh sản phẩm
                     $image_path = "images/" . $row['image'];
-                    $default_image = "models_default_img.jpeg";
+                    $default_image = "logo_shoop.png";
                     
                     // Kiểm tra xem file ảnh có tồn tại không
                     $use_image = (!empty($row['image']) && file_exists($image_path)) ? $row['image'] : $default_image;
@@ -745,23 +794,19 @@ $result = mysqli_query($conn, $sql);
                             <?php if ($use_image === $default_image): ?>
                                 <img src="images/<?= $default_image ?>" alt="Hình ảnh mặc định" class="product-image-placeholder">
                             <?php else: ?>
-                                <img src="images/<?= $use_image ?>" alt="<?= htmlspecialchars($row['name']) ?>" class="product-image">
+                                <img src="images/<?= rawurlencode($use_image) ?>" alt="<?= htmlspecialchars($row['name']) ?>" class="product-image" loading="lazy">
                             <?php endif; ?>
                         </div>
                     </a>
                     
                     <div class="product-info">
-                        <span class="product-type"><?= $row['type'] ?></span>
-                        <h3 class="product-name"><?= $row['name'] ?></h3>
+                        <span class="product-type"><?= htmlspecialchars(PRODUCT_GROUPS[$row['product_group']]['name'] ?? 'Sản phẩm') ?></span>
+                        <h3 class="product-name"><?= htmlspecialchars($row['name']) ?></h3>
                         
-                        <div class="product-rating">
-                            <i class="fas fa-star"></i>
-                            <i class="fas fa-star"></i>
-                            <i class="fas fa-star"></i>
-                            <i class="fas fa-star"></i>
-                            <i class="fas fa-star-half-alt"></i>
-                            <span style="color: #aaa; margin-left: 5px; font-size: 0.9rem;">(4.5)</span>
-                        </div>
+                        <a class="catalog-review-link" href="products_detail.php?id=<?= (int) $row['id'] ?>#reviews">
+                            <?php render_product_rating($row['rating_average'], (int) $row['rating_count']); ?>
+                            <span class="catalog-review-label">Xem đánh giá <span aria-hidden="true">→</span></span>
+                        </a>
                         
                         <div class="product-price">
                             <span class="current-price"><?= $formatted_price ?></span>
@@ -772,7 +817,7 @@ $result = mysqli_query($conn, $sql);
                         
                         <div class="product-actions">
                             <a href="products_detail.php?id=<?= $row['id'] ?>" class="btn-detail">Xem chi tiết</a>
-                            <button onclick="addToCart(<?= $row['id'] ?>, '<?= addslashes($row['name']) ?>', <?= $row['price'] ?>)" 
+                            <button onclick="addToCart(<?= $row['id'] ?>, <?= htmlspecialchars(json_encode($row['name'], JSON_INVALID_UTF8_SUBSTITUTE)) ?>, <?= $row['price'] ?>)"
                                     class="btn-cart"
                                     title="Thêm vào giỏ hàng">
                                 <i class="fas fa-cart-plus"></i>
@@ -783,6 +828,7 @@ $result = mysqli_query($conn, $sql);
                 <?php endwhile; ?>
             </div>
             
+            <?php if ($catalogSearchTerm === ''): ?>
             <!-- Pagination -->
             <div class="pagination">
                 <a href="#" class="pagination-btn active">1</a>
@@ -790,13 +836,22 @@ $result = mysqli_query($conn, $sql);
                 <a href="#" class="pagination-btn">3</a>
                 <a href="#" class="pagination-btn">→</a>
             </div>
+            <?php endif; ?>
         <?php else: ?>
             <div class="no-products">
                 <div class="no-products-icon">
                     <i class="fas fa-box-open"></i>
                 </div>
                 <h3>Không tìm thấy sản phẩm</h3>
-                <p><?php echo !empty($type_filter) ? "Hiện chưa có sản phẩm nào trong danh mục $type_filter." : "Hiện chưa có sản phẩm nào trong cửa hàng."; ?></p>
+                <p>
+                    <?php if ($catalogSearchTerm !== ''): ?>
+                        Thử tên mẫu giày hoặc thương hiệu khác.
+                    <?php elseif ($groupFilter !== '' || $type_filter !== ''): ?>
+                        Hiện chưa có sản phẩm phù hợp với bộ lọc đã chọn.
+                    <?php else: ?>
+                        Hiện chưa có sản phẩm nào trong cửa hàng.
+                    <?php endif; ?>
+                </p>
                 <a href="products.php" class="btn-detail" style="display: inline-block; width: auto; padding: 12px 30px;">
                     <i class="fas fa-redo"></i> Xem tất cả sản phẩm
                 </a>
@@ -808,7 +863,7 @@ $result = mysqli_query($conn, $sql);
     <footer class="footer">
         <div class="footer_text">
             <p>TD Sport Store HUMG © 2025 - All Rights Reserved</p>
-            <p style="margin-top: 10px; font-size: 12px; color: #888;">
+            <p style="margin-top: 10px; font-size: 12px; color: var(--site-footer-muted);">
                 Địa chỉ: Trường Đại học Mỏ - Địa chất | Hotline: 0333312003 | Email: TD-Sport-store@humg.vn
             </p>
         </div>

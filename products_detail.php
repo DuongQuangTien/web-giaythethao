@@ -1,6 +1,9 @@
 <?php
 session_start();
 include "db.php";
+require_once __DIR__ . '/product_groups.php';
+require_once __DIR__ . '/product_reviews.php';
+require_once __DIR__ . '/shop_orders.php';
 
 $id = isset($_GET['id']) ? (int)$_GET['id'] : 0;
 
@@ -8,14 +11,81 @@ if ($id == 0) {
     die("<h3 style='color:red; text-align:center;'>Sản phẩm không tồn tại!</h3>");
 }
 
-// Lấy thông tin sản phẩm từ database
-$sql = "SELECT * FROM products WHERE id = $id";
-$result = mysqli_query($conn, $sql);
-$product = mysqli_fetch_assoc($result);
+$conn->set_charset('utf8mb4');
+$product = $conn->execute_query(PRODUCTS_WITH_REVIEW_SUMMARY . ' WHERE products.id = ?', [$id])->fetch_assoc();
 
 if (!$product) {
     die("<h3 style='color:red; text-align:center;'>Sản phẩm không tồn tại!</h3>");
 }
+
+$reviewUserId = shop_customer_id($conn);
+$ownReview = $reviewUserId
+    ? $conn->execute_query('SELECT rating, comment FROM product_reviews WHERE product_id = ? AND user_id = ?', [$id, $reviewUserId])->fetch_assoc()
+    : null;
+$selectedRating = (int) ($ownReview['rating'] ?? 0);
+$reviewComment = $ownReview['comment'] ?? '';
+$reviewError = '';
+$reviewSaved = ($_SESSION['product_review_saved'] ?? 0) === $id;
+if ($reviewSaved) {
+    unset($_SESSION['product_review_saved']);
+}
+
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && filter_input(INPUT_POST, 'action') === 'save_review') {
+    $selectedRating = (int) filter_input(INPUT_POST, 'rating', FILTER_VALIDATE_INT, [
+        'options' => ['min_range' => 1, 'max_range' => 5],
+    ]);
+    $reviewComment = trim((string) filter_input(INPUT_POST, 'comment'));
+    $token = (string) filter_input(INPUT_POST, 'review_token');
+    if (!$reviewUserId || !isset($_SESSION['product_review_token']) || !hash_equals($_SESSION['product_review_token'], $token)) {
+        http_response_code(403);
+        $reviewError = 'Vui lòng đăng nhập hoặc tải lại trang trước khi gửi đánh giá.';
+    } elseif (!$selectedRating || !preg_match('/\A.{0,1200}\z/us', $reviewComment)) {
+        http_response_code(422);
+        $reviewError = 'Hãy chọn từ 1 đến 5 sao và nhập nhận xét tối đa 1.200 ký tự.';
+    } else {
+        try {
+            $conn->execute_query(
+                'INSERT INTO product_reviews (product_id, user_id, rating, comment) VALUES (?, ?, ?, ?)
+                 ON DUPLICATE KEY UPDATE rating = ?, comment = ?',
+                [$id, $reviewUserId, $selectedRating, $reviewComment, $selectedRating, $reviewComment]
+            );
+            $_SESSION['product_review_saved'] = $id;
+            header('Location: products_detail.php?id=' . $id . '#reviews', true, 303);
+            exit;
+        } catch (mysqli_sql_exception $exception) {
+            error_log('Product review could not be saved: ' . $exception->getCode());
+            $reviewError = 'Chưa lưu được đánh giá. Vui lòng thử lại.';
+        }
+    }
+}
+
+if ($reviewUserId) {
+    $_SESSION['product_review_token'] ??= bin2hex(random_bytes(32));
+}
+$reviewCount = (int) $product['rating_count'];
+$reviewPageSize = 8;
+$reviewPageCount = max(1, (int) ceil($reviewCount / $reviewPageSize));
+$reviewPage = min($reviewPageCount, max(1, (int) filter_input(INPUT_GET, 'review_page', FILTER_VALIDATE_INT)));
+$reviews = $conn->execute_query(
+    "SELECT r.rating, r.comment, r.updated_at, u.userName,
+            EXISTS(
+                SELECT 1 FROM shop_orders o JOIN shop_order_items i ON i.order_id = o.id
+                WHERE o.user_id = r.user_id AND o.payment_status = 'paid' AND o.is_test = 0
+                  AND i.product_id = r.product_id
+            ) AS purchased
+     FROM product_reviews r JOIN users u ON u.id = r.user_id
+     WHERE r.product_id = ? ORDER BY r.updated_at DESC, r.user_id DESC LIMIT ? OFFSET ?",
+    [$id, $reviewPageSize, ($reviewPage - 1) * $reviewPageSize]
+);
+
+$productGroup = isset(PRODUCT_GROUPS[$product['product_group']]) ? $product['product_group'] : 'shoes';
+$groupName = PRODUCT_GROUPS[$productGroup]['name'];
+$image = !empty($product['image']) && is_file(__DIR__ . '/images/' . $product['image'])
+    ? $product['image'] : 'logo_shoop.png';
+$relatedResult = $conn->execute_query(
+    PRODUCTS_WITH_REVIEW_SUMMARY . ' WHERE product_group = ? AND products.id <> ? ORDER BY (type <=> ?) DESC, products.id DESC LIMIT 4',
+    [$productGroup, $id, $product['type']]
+);
 
 $formatted_price = number_format($product['price'], 0, ',', '.') . ' ₫';
 $formatted_old_price = $product['old_price'] ? number_format($product['old_price'], 0, ',', '.') . ' ₫' : '';
@@ -27,8 +97,11 @@ $discount = $product['old_price'] ? round(100 - ($product['price'] / $product['o
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <link rel="stylesheet" href="site-header.css">
+    <link rel="stylesheet" href="site-theme.css">
     <title><?php echo htmlspecialchars($product['name']); ?> -  Store</title>
     <link rel="stylesheet" href="style.css">
+    <link rel="stylesheet" href="product-reviews.css">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
     <style>
         /* ===== HEADER STYLES (giống index.php) ===== */
@@ -713,66 +786,9 @@ $discount = $product['old_price'] ? round(100 - ($product['price'] / $product['o
     <!-- Favicon -->
 
 </head>
-<body>
+<body class="site-layout">
 
-    <!-- HEADER (giống hệt index.php) -->
-    <header>
-        <div class="header-container">
-            <!-- Logo + Menu -->
-            <nav class="danhmuc">
-                <img class="logo" src="images/logo_shoop.png" alt="TD logo" width="100px">
-                <ul class="danhmuc-danhsach">
-                    <li class="danhmuc-lienket"><a href="index.php"><i class="fas fa-home"></i> Trang chủ</a></li>
-                    <li class="danhmuc-lienket"><a href="products.php"><i class="fas fa-box"></i> Sản Phẩm</a></li>
-                    <li class="danhmuc-lienket"><a href="index.php#highlight"><i class="fas fa-star"></i> Nổi Bật</a></li>
-                    <li class="danhmuc-lienket"><a href="index.php#sale"><i class="fas fa-tag"></i> Giảm giá</a></li>
-                </ul>
-            </nav>
-            
-            <div class="chucnang">
-                <?php if(isset($_SESSION["username"]) && $_SESSION["username"] == "admin"): ?>
-                    <!-- Ẩn giỏ hàng cho admin -->
-                    <div class="chucnang-wrapper">
-                        <p class="welcome-text">
-                            Xin chào, <strong><?php echo $_SESSION["username"]; ?></strong>
-                        </p>
-                        <!-- Hai nút quản lý riêng biệt -->
-                        <button class="dangnhap" onclick="window.location='users.php'">
-                            <i class="fas fa-users"></i> Quản lý User
-                        </button>
-                        <button class="dangnhap" onclick="window.location='mau_giay.php'">
-                            <i class="fas fa-robot"></i> Quản lý Models
-                        </button>
-                        <button class="dangnhap" onclick="window.location='logout.php'">
-                            <i class="fas fa-sign-out-alt"></i> Đăng xuất
-                        </button>
-                    </div>
-                <?php else: ?>
-                    <!-- Hiển thị giỏ hàng cho người dùng thường -->
-                    <div class="chucnang-wrapper">
-                        <button class="giohang" onclick="window.location='gio_hang.php'">
-                            <img src="images/cart.png" alt="" class="icon-cart" style="width: 20px; height: 20px;"> 
-                            <span>Giỏ hàng</span>
-                            <span class="cart-count" id="cartCount">0</span>
-                        </button>
-                        
-                        <?php if(isset($_SESSION["username"])): ?>
-                            <p class="welcome-text">
-                                Xin chào, <strong><?php echo $_SESSION["username"]; ?></strong>
-                            </p>
-                            <button class="dangnhap" onclick="window.location='logout.php'">
-                                <i class="fas fa-sign-out-alt"></i> Đăng xuất
-                            </button>
-                        <?php else: ?>
-                            <button class="dangnhap" onclick="window.location='login.php'">
-                                <i class="fas fa-sign-in-alt"></i> Đăng nhập
-                            </button>
-                        <?php endif; ?>
-                    </div>
-                <?php endif; ?>
-            </div>
-        </div>
-    </header>
+    <?php require __DIR__ . '/site_header.php'; ?>
 
     <div class="product-detail-container">
         <!-- Breadcrumb -->
@@ -781,6 +797,8 @@ $discount = $product['old_price'] ? round(100 - ($product['price'] / $product['o
             <i class="fas fa-chevron-right"></i>
             <a href="products.php">Sản phẩm</a>
             <i class="fas fa-chevron-right"></i>
+            <a href="products.php?group=<?= $productGroup ?>"><?= htmlspecialchars($groupName) ?></a>
+            <i class="fas fa-chevron-right"></i>
             <span><?php echo htmlspecialchars($product['name']); ?></span>
         </div>
         
@@ -788,9 +806,9 @@ $discount = $product['old_price'] ? round(100 - ($product['price'] / $product['o
         <div class="product-content">
             <!-- Product Images -->
             <div class="product-images">
-                <img src="images/<?php echo $product['image']; ?>" alt="<?php echo $product['name']; ?>" class="main-image" id="mainImage">
+                <img src="images/<?= rawurlencode($image) ?>" alt="<?= htmlspecialchars($product['name']) ?>" class="main-image" id="mainImage">
                 <div class="thumbnail-images">
-                    <img src="images/<?php echo $product['image']; ?>" alt="Ảnh 1" class="thumbnail active" onclick="changeImage(this.src)">
+                    <img src="images/<?= rawurlencode($image) ?>" alt="Ảnh 1" class="thumbnail active" onclick="changeImage(this.src)">
                     <!-- Có thể thêm nhiều ảnh thumbnail khác -->
                 </div>
             </div>
@@ -798,16 +816,26 @@ $discount = $product['old_price'] ? round(100 - ($product['price'] / $product['o
             <!-- Product Info -->
             <div class="product-info">
                 <h1 class="product-title"><?php echo htmlspecialchars($product['name']); ?></h1>
+                <div class="product-review-actions">
+                    <a class="product-review-link" href="#reviews">
+                        <?php render_product_rating($product['rating_average'], $reviewCount); ?>
+                    </a>
+                    <a class="product-review-button" href="#review-form">
+                        <span aria-hidden="true">★</span> <?= $ownReview ? 'Sửa đánh giá' : 'Viết đánh giá' ?>
+                    </a>
+                </div>
                 
                 <div class="product-code">
                     <i class="fas fa-barcode"></i>
-                    Mã: giày-<?php echo str_pad($product['id'], 3, '0', STR_PAD_LEFT); ?>
+                    Mã sản phẩm: SP<?= str_pad($product['id'], 3, '0', STR_PAD_LEFT) ?>
                 </div>
                 
                 <!-- Status -->
-                <div class="status">
-                    <i class="fas fa-check-circle"></i> Còn hàng - Giao hàng trong 24h
-                </div>
+                <?php if ($productGroup === 'shoes'): ?>
+                    <div class="status">
+                        <i class="fas fa-check-circle"></i> Còn hàng - Giao hàng trong 24h
+                    </div>
+                <?php endif; ?>
                 
                 <!-- Price Section -->
                 <div class="price-section">
@@ -820,7 +848,7 @@ $discount = $product['old_price'] ? round(100 - ($product['price'] / $product['o
                 
                 <!-- Description -->
                 <div class="description">
-                    <?php echo nl2br(htmlspecialchars($product['description'] ?: 'Mô hình TD SPORT chính hãng . Chất lượng Nhật Bản, độ chi tiết cao.')); ?>
+                    <?= nl2br(htmlspecialchars($product['description'] ?: 'Liên hệ cửa hàng để biết thêm thông tin về sản phẩm.')) ?>
                 </div>
                 
                 <!-- Quantity -->
@@ -836,11 +864,11 @@ $discount = $product['old_price'] ? round(100 - ($product['price'] / $product['o
                 <!-- Action Buttons -->
                 <div class="action-buttons">
                     <button type="button" class="btn-add-to-cart" 
-                            onclick="addToCart(<?php echo $product['id']; ?>, '<?php echo addslashes($product['name']); ?>', <?php echo $product['price']; ?>, getQuantity())">
+                            onclick="addToCart(<?= $product['id'] ?>, <?= htmlspecialchars(json_encode($product['name'], JSON_INVALID_UTF8_SUBSTITUTE)) ?>, <?= $product['price'] ?>, getQuantity())">
                         <i class="fas fa-cart-plus"></i> THÊM VÀO GIỎ
                     </button>
                     <button type="button" class="btn-buy-now" 
-                            onclick="buyNow(<?php echo $product['id']; ?>, '<?php echo addslashes($product['name']); ?>', <?php echo $product['price']; ?>, getQuantity())">
+                            onclick="buyNow(<?= $product['id'] ?>, <?= htmlspecialchars(json_encode($product['name'], JSON_INVALID_UTF8_SUBSTITUTE)) ?>, <?= $product['price'] ?>, getQuantity())">
                         <i class="fas fa-bolt"></i> MUA NGAY
                     </button>
                 </div>
@@ -852,15 +880,15 @@ $discount = $product['old_price'] ? round(100 - ($product['price'] / $product['o
                             <div class="meta-icon">
                                 <i class="fas fa-tag"></i>
                             </div>
-                            <div class="meta-label">Loại:</div>
-                            <div class="meta-value"><?php echo $product['type']; ?></div>
+                            <div class="meta-label">Nhóm sản phẩm</div>
+                            <div class="meta-value"><?= htmlspecialchars($groupName) ?></div>
                         </div>
                         <div class="meta-item">
                             <div class="meta-icon">
                                 <i class="fas fa-layer-group"></i>
                             </div>
-                            <div class="meta-label">Danh mục:</div>
-                            <div class="meta-value"><?php echo $product['category']; ?></div>
+                            <div class="meta-label">Thương hiệu / phân loại</div>
+                            <div class="meta-value"><?= htmlspecialchars($product['category'] ?? '') ?></div>
                         </div>
                         <div class="meta-item">
                             <div class="meta-icon">
@@ -874,38 +902,45 @@ $discount = $product['old_price'] ? round(100 - ($product['price'] / $product['o
                                 <i class="fas fa-shield-alt"></i>
                             </div>
                             <div class="meta-label">Bảo hành:</div>
-                            <div class="meta-value">12 tháng</div>
+                            <div class="meta-value">
+                                <?php if ($productGroup === 'shoes'): ?>
+                                    12 tháng
+                                <?php else: ?>
+                                    <a href="contact.php">Hỏi cửa hàng</a>
+                                <?php endif; ?>
+                            </div>
                         </div>
                     </div>
                 </div>
             </div>
         </div>
         
+        <?php require __DIR__ . '/product_review_section.php'; ?>
+
         <!-- Related Products -->
+        <?php if ($relatedResult->num_rows > 0): ?>
         <div class="related-section">
             <h2 class="section-title">SẢN PHẨM LIÊN QUAN</h2>
             <div class="related-grid">
                 <?php
-                // Lấy sản phẩm cùng loại
-                $related_sql = "SELECT * FROM products WHERE type = '{$product['type']}' AND id != {$product['id']} LIMIT 4";
-                $related_result = mysqli_query($conn, $related_sql);
-                
-                if (mysqli_num_rows($related_result) > 0) {
-                    while($related = mysqli_fetch_assoc($related_result)) {
-                        $related_price = number_format($related['price'], 0, ',', '.') . ' ₫';
-                        $related_old_price = $related['old_price'] ? number_format($related['old_price'], 0, ',', '.') . ' ₫' : '';
-                        $is_sale = $related['is_sale'] && $related['old_price'];
+                while ($related = $relatedResult->fetch_assoc()):
+                    $related_price = number_format($related['price'], 0, ',', '.') . ' ₫';
+                    $related_old_price = $related['old_price'] ? number_format($related['old_price'], 0, ',', '.') . ' ₫' : '';
+                    $is_sale = $related['is_sale'] && $related['old_price'];
+                    $relatedImage = !empty($related['image']) && is_file(__DIR__ . '/images/' . $related['image'])
+                        ? $related['image'] : 'logo_shoop.png';
                 ?>
                 <div class="related-card <?php echo $is_sale ? 'sale' : ''; ?>">
                     <?php if($is_sale): ?>
                         <span class="related-badge">-<?php echo round(100 - ($related['price'] / $related['old_price'] * 100)); ?>%</span>
                     <?php endif; ?>
                     <a href="products_detail.php?id=<?= $related['id'] ?>">
-                        <img src="images/<?= $related['image'] ?>" alt="<?= $related['name'] ?>" class="related-image">
+                        <img src="images/<?= rawurlencode($relatedImage) ?>" alt="<?= htmlspecialchars($related['name']) ?>" class="related-image" loading="lazy">
                     </a>
                     <div class="related-content">
-                        <span class="related-type"><?= $related['type'] ?></span>
-                        <h3 class="related-name"><?= $related['name'] ?></h3>
+                        <span class="related-type"><?= htmlspecialchars($groupName) ?></span>
+                        <h3 class="related-name"><?= htmlspecialchars($related['name']) ?></h3>
+                        <?php render_product_rating($related['rating_average'], (int) $related['rating_count']); ?>
                         <div class="related-price">
                             <?php if($is_sale): ?>
                                 <div class="related-current-price related-sale-price"><?= $related_price ?></div>
@@ -916,62 +951,21 @@ $discount = $product['old_price'] ? round(100 - ($product['price'] / $product['o
                         </div>
                         <div class="related-actions">
                             <a href="products_detail.php?id=<?= $related['id'] ?>" class="related-btn-detail">Xem chi tiết</a>
-                            <button onclick="addToCart(<?= $related['id'] ?>, '<?= addslashes($related['name']) ?>', <?= $related['price'] ?>)" 
+                            <button onclick="addToCart(<?= $related['id'] ?>, <?= htmlspecialchars(json_encode($related['name'], JSON_INVALID_UTF8_SUBSTITUTE)) ?>, <?= $related['price'] ?>)"
                                     class="related-btn-cart">
                                 <i class="fas fa-cart-plus"></i>
                             </button>
                         </div>
                     </div>
                 </div>
-                <?php
-                    }
-                } else {
-                    // Lấy sản phẩm bất kỳ nếu không có sản phẩm cùng loại
-                    $related_sql = "SELECT * FROM products WHERE id != {$product['id']} ORDER BY RAND() LIMIT 4";
-                    $related_result = mysqli_query($conn, $related_sql);
-                    
-                    while($related = mysqli_fetch_assoc($related_result)) {
-                        $related_price = number_format($related['price'], 0, ',', '.') . ' ₫';
-                        $related_old_price = $related['old_price'] ? number_format($related['old_price'], 0, ',', '.') . ' ₫' : '';
-                        $is_sale = $related['is_sale'] && $related['old_price'];
-                ?>
-                <div class="related-card <?php echo $is_sale ? 'sale' : ''; ?>">
-                    <?php if($is_sale): ?>
-                        <span class="related-badge">-<?php echo round(100 - ($related['price'] / $related['old_price'] * 100)); ?>%</span>
-                    <?php endif; ?>
-                    <a href="products_detail.php?id=<?= $related['id'] ?>">
-                        <img src="images/<?= $related['image'] ?>" alt="<?= $related['name'] ?>" class="related-image">
-                    </a>
-                    <div class="related-content">
-                        <span class="related-type"><?= $related['type'] ?></span>
-                        <h3 class="related-name"><?= $related['name'] ?></h3>
-                        <div class="related-price">
-                            <?php if($is_sale): ?>
-                                <div class="related-current-price related-sale-price"><?= $related_price ?></div>
-                                <div class="related-old-price"><?= $related_old_price ?></div>
-                            <?php else: ?>
-                                <div class="related-current-price"><?= $related_price ?></div>
-                            <?php endif; ?>
-                        </div>
-                        <div class="related-actions">
-                            <a href="products_detail.php?id=<?= $related['id'] ?>" class="related-btn-detail">Xem chi tiết</a>
-                            <button onclick="addToCart(<?= $related['id'] ?>, '<?= addslashes($related['name']) ?>', <?= $related['price'] ?>)" 
-                                    class="related-btn-cart">
-                                <i class="fas fa-cart-plus"></i>
-                            </button>
-                        </div>
-                    </div>
-                </div>
-                <?php
-                    }
-                }
-                ?>
+                <?php endwhile; ?>
             </div>
         </div>
+        <?php endif; ?>
         
         <!-- Back Button -->
         <div style="text-align: center;">
-            <a href="products.php" class="back-btn">
+            <a href="products.php?group=<?= $productGroup ?>" class="back-btn">
                 <i class="fas fa-arrow-left"></i> Quay lại danh sách sản phẩm
             </a>
         </div>
@@ -981,7 +975,7 @@ $discount = $product['old_price'] ? round(100 - ($product['price'] / $product['o
     <footer class="footer">
         <div class="footer_text">
             <p>TD Sport  Store HUMG © 2025 - All Rights Reserved</p>
-            <p style="margin-top: 10px; font-size: 12px; color: #888;">
+            <p style="margin-top: 10px; font-size: 12px; color: var(--site-footer-muted);">
                 Địa chỉ: Trường Đại học Mỏ - Địa chất | Hotline: 0333312003 | Email:TD-Sport-store@humg.vn
             </p>
         </div>

@@ -1,4 +1,5 @@
 <?php
+session_start();
 include("db.php");
 
 if(!empty($_POST['username']) &&
@@ -22,6 +23,8 @@ if(!empty($_POST['username']) &&
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <link rel="stylesheet" href="site-header.css">
+    <link rel="stylesheet" href="site-theme.css">
     <title>Đăng ký - Gundam Store HUMG</title>
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
     <style>
@@ -121,16 +124,19 @@ if(!empty($_POST['username']) &&
 
     </style>
 </head>
-<body>
-    <div class="register-container">
-        <h1>Đăng ký tài khoản</h1>
-        <form action="register.php" method="post">
-            <input type="text" name="username" placeholder="Tên đăng nhập" required><br>
-            <input type="text" name="password" placeholder="Mật khẩu" required><br>
-            <input type="email" name="email" placeholder="Email" required><br>
-            <input type="submit" value="Đăng ký">
-        </form>
-        <p><a href="login.php">Đã có tài khoản? Đăng nhập</a></p>
-    </div>
+<body class="site-layout site-auth-page">
+<?php require __DIR__ . '/site_header.php'; ?>
+    <main class="site-auth-content">
+        <div class="register-container">
+            <h1>Đăng ký tài khoản</h1>
+            <form action="register.php" method="post">
+                <input type="text" name="username" placeholder="Tên đăng nhập" required><br>
+                <input type="text" name="password" placeholder="Mật khẩu" required><br>
+                <input type="email" name="email" placeholder="Email" required><br>
+                <input type="submit" value="Đăng ký">
+            </form>
+            <p><a href="login.php">Đã có tài khoản? Đăng nhập</a></p>
+        </div>
+    </main>
 </body>
 </html>

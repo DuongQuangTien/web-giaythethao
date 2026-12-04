@@ -1,13 +1,18 @@
 <?php
 session_start();
 include "db.php";
+require_once __DIR__ . '/product_groups.php';
+require_once __DIR__ . '/product_reviews.php';
 ?>
 <!DOCTYPE html>
 <html lang="vi">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>TD Sport Store HUMG - Giay thể thao Chính Hãng</title>
+    <link rel="stylesheet" href="site-search.css">
+    <link rel="stylesheet" href="site-header.css">
+    <link rel="stylesheet" href="site-theme.css">
+    <title>TD Sport Store HUMG - Giày, quần áo và dụng cụ thể thao</title>
     <link rel="stylesheet" href="style.css">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
     <style>
@@ -28,107 +33,7 @@ include "db.php";
             color: var(--text-light);
             font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
             overflow-x: hidden;
-        }
-        
-        /* ===== HEADER STYLES ===== */
-        .header-container {
-            display: flex;
-            justify-content: space-between;
-            align-items: center;
-            padding: 15px 20px;
-            background: rgba(0, 0, 0, 0.9);
-            border-bottom: 2px solid var(--primary-blue);
-        }
-        
-        .danhmuc {
-            display: flex;
-            align-items: center;
-            gap: 40px;
-        }
-        
-        .danhmuc-danhsach {
-            display: flex;
-            gap: 30px;
-            list-style: none;
             margin: 0;
-            padding: 0;
-        }
-        
-        .danhmuc-lienket a {
-            color: white;
-            text-decoration: none;
-            font-weight: 600;
-            font-size: 1.1rem;
-            transition: color 0.3s;
-            display: flex;
-            align-items: center;
-            gap: 8px;
-        }
-        
-        .danhmuc-lienket a:hover {
-            color: var(--primary-blue);
-        }
-        
-        .chucnang {
-            display: flex;
-            align-items: center;
-            gap: 15px;
-        }
-        
-        .chucnang-wrapper {
-            display: flex;
-            align-items: center;
-            gap: 15px;
-        }
-        
-        .giohang, .dangnhap {
-            padding: 10px 20px;
-            border-radius: 8px;
-            border: none;
-            font-weight: bold;
-            cursor: pointer;
-            transition: all 0.3s;
-            display: flex;
-            align-items: center;
-            gap: 8px;
-            min-height: 45px;
-            justify-content: center;
-            white-space: nowrap;
-            font-size: 1rem;
-        }
-        
-        .giohang {
-            background: var(--gradient-blue);
-            color: white;
-        }
-        
-        .dangnhap {
-            background: linear-gradient(135deg, #d5a71bff 0%, #e9a62aff 100%);
-            color: white;
-        }
-        
-        .giohang:hover, .dangnhap:hover {
-            transform: translateY(-3px);
-            box-shadow: 0 5px 15px rgba(0,0,0,0.3);
-        }
-        
-        .cart-count {
-            background: var(--primary-red);
-            color: white;
-            padding: 2px 8px;
-            border-radius: 50%;
-            font-size: 0.8rem;
-            margin-left: 5px;
-        }
-        
-        .welcome-text {
-            color: white;
-            margin: 0;
-            padding: 10px 0;
-            min-height: 45px;
-            display: flex;
-            align-items: center;
-            font-size: 1rem;
         }
         
         /* ===== HERO BANNER ===== */
@@ -153,11 +58,29 @@ include "db.php";
             width: 100%;
             height: 100%;
             opacity: 0;
+            visibility: hidden;
+            pointer-events: none;
             transition: opacity 1s ease;
         }
         
         .hero-slide.active {
             opacity: 1;
+            visibility: visible;
+            pointer-events: auto;
+        }
+
+        .hero-gear {
+            background:
+                linear-gradient(90deg, #542720 0%, rgb(84 39 32 / 89%) 30%, transparent 72%),
+                url("images/ao-the-thao-do-do.png") right center / auto 118% no-repeat,
+                #faf4ee;
+        }
+
+        @media (max-width: 700px) {
+            .hero-gear {
+                background-position: center, center top;
+                background-size: cover, auto 82%;
+            }
         }
         
         .hero-slide img {
@@ -260,65 +183,79 @@ include "db.php";
         
         .category-grid {
             display: grid;
-            grid-template-columns: repeat(5, 1fr)   ;
-            gap: 30px;
+            grid-template-columns: repeat(3, minmax(0, 1fr));
+            gap: clamp(12px, 2.5vw, 28px);
             max-width: 1200px;
             margin: 0 auto;
         }
         
         .category-card {
+            display: block;
+            text-decoration: none;
+            font: inherit;
             background: var(--card-bg);
             border-radius: 15px;
             overflow: hidden;
-            box-shadow: 0 10px 30px rgba(0,0,0,0.5);
-            transition: all 0.3s;
-            border: 2px solid transparent;
+            box-shadow: var(--site-shadow);
+            transition: transform 0.2s, border-color 0.2s;
+            border: 1px solid var(--site-line);
             position: relative;
         }
         
         .category-card:hover {
-            transform: translateY(-10px);
+            transform: translateY(-4px);
             border-color: var(--primary-blue);
-            box-shadow: 0 15px 40px rgba(31, 95, 255, 0.3);
+        }
+
+        .category-card:focus-visible {
+            outline: 2px solid var(--site-accent);
+            outline-offset: 3px;
         }
         
         .category-img {
+            display: block;
             width: 100%;
-            height: 200px;
+            aspect-ratio: 4 / 3;
             object-fit: cover;
-            transition: transform 0.5s;
-        }
-        
-        .category-card:hover .category-img {
-            transform: scale(1.1);
+            object-position: center 48%;
+            background: var(--site-tint);
         }
         
         .category-info {
-            padding: 20px;
-            text-align: center;
+            padding: clamp(15px, 2.5vw, 25px);
         }
         
         .category-name {
-            font-size: 1.5rem;
+            font-size: clamp(1.2rem, 2vw, 1.55rem);
             font-weight: 700;
-            margin-bottom: 5px;
-            color: white;
+            margin: 0 0 7px;
+            color: var(--site-ink);
         }
         
         .category-desc {
             color: var(--text-gray);
             font-size: 0.9rem;
-            margin-bottom: 15px;
+            margin: 0 0 16px;
         }
         
         .category-count {
-            display: inline-block;
-            background: var(--primary-blue);
-            color: white;
-            padding: 5px 15px;
-            border-radius: 20px;
-            font-size: 0.9rem;
-            font-weight: bold;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            color: var(--site-accent);
+            font-size: 0.875rem;
+            font-weight: 700;
+        }
+
+        @media (max-width: 600px) {
+            .category-grid {
+                grid-template-columns: 1fr;
+            }
+
+            .category-img {
+                max-height: 230px;
+                object-fit: contain;
+            }
         }
         
         /* ===== SALE PRODUCTS ===== */
@@ -445,12 +382,6 @@ include "db.php";
             border-radius: 5px;
             font-size: 0.8rem;
             font-weight: bold;
-        }
-        
-        .product-rating {
-            color: #ffc107;
-            margin-bottom: 15px;
-            font-size: 0.9rem;
         }
         
         .product-actions {
@@ -600,26 +531,6 @@ include "db.php";
                 font-size: 2rem;
             }
             
-            .header-container {
-                flex-direction: column;
-                gap: 20px;
-            }
-            
-            .danhmuc {
-                flex-direction: column;
-                gap: 20px;
-            }
-            
-            .danhmuc-danhsach {
-                flex-wrap: wrap;
-                justify-content: center;
-                gap: 15px;
-            }
-            
-            .chucnang-wrapper {
-                flex-wrap: wrap;
-                justify-content: center;
-            }
         }
         
         @media (max-width: 480px) {
@@ -631,92 +542,29 @@ include "db.php";
                 flex-direction: column;
             }
             
-            .giohang, .dangnhap {
-                padding: 8px 15px;
-                font-size: 0.9rem;
-            }
         }
     </style>
 
 </head>
-<body>
+<body class="site-layout">
     
-<!-- HEADER -->
-<header>
-    <div class="header-container">
-        <!-- Logo + Menu -->
-        <nav class="danhmuc">
-            <img class="logo" src="images/logo_shoop.png" alt="TD Sport Store" width="100px">
-            <ul class="danhmuc-danhsach">
-                <li class="danhmuc-lienket"><a href="#" onclick="goHome()"><i class="fas fa-home"></i> Trang chủ</a></li>
-                <li class="danhmuc-lienket"><a href="products.php"><i class="fas fa-box"></i> Sản Phẩm</a></li>
-                <li class="danhmuc-lienket"><a href="#" onclick="goSale()"><i class="fas fa-tag"></i> Giảm giá</a></li>
-                <li class="danhmuc-lienket"><a href="#" onclick="goHighlight()"><i class="fas fa-star"></i> Nổi Bật</a></li>
-            </ul>
-        </nav>
-
-        <!-- Nút chức năng -->
-        <div class="chucnang">
-            <?php if(isset($_SESSION["username"]) && $_SESSION["username"] == "admin"): ?>
-                <!-- Ẩn giỏ hàng cho admin -->
-                <div class="chucnang-wrapper">
-                    <p class="welcome-text">
-                        Xin chào, <strong><?php echo $_SESSION["username"]; ?></strong>
-                    </p>
-                    <!-- Hai nút quản lý riêng biệt -->
-                    <button class="dangnhap" onclick="window.location='users.php'">
-                        <i class="fas fa-users"></i> Quản lý User
-                    </button>
-                    <button class="dangnhap" onclick="window.location='mau_giay.php'">
-                        <i class="fas fa-robot"></i> Quản lý Sản Phẩm
-                    </button>
-                    <button class="dangnhap" onclick="window.location='logout.php'">
-                        <i class="fas fa-sign-out-alt"></i> Đăng xuất
-                    </button>
-                </div>
-            <?php else: ?>
-                <!-- Hiển thị giỏ hàng cho người dùng thường -->
-                <div class="chucnang-wrapper">
-                    <button class="giohang" onclick="window.location='gio_hang.php'">
-                        <img src="images/cart.png" alt="" class="icon-cart" style="width: 20px; height: 20px;"> 
-                        <span>Giỏ hàng</span>
-                        <span class="cart-count" id="cartCount">0</span>
-                    </button>
-                    
-                    <?php if(isset($_SESSION["username"])): ?>
-                        <p class="welcome-text">
-                            Xin chào, <strong><?php echo $_SESSION["username"]; ?></strong>
-                        </p>
-                        <button class="dangnhap" onclick="window.location='logout.php'">
-                            <i class="fas fa-sign-out-alt"></i> Đăng xuất
-                        </button>
-                    <?php else: ?>
-                        <button class="dangnhap" onclick="window.location='login.php'">
-                            <i class="fas fa-sign-in-alt"></i> Đăng nhập
-                        </button>
-                    <?php endif; ?>
-                </div>
-            <?php endif; ?>
-        </div>
-    </div>
-</header>
+<?php require __DIR__ . '/site_header.php'; ?>
 
     <!-- HERO BANNER -->
     <section class="hero-banner">
         <div class="hero-slider">
             <div class="hero-slide active">
-                <img src="images/banner-sale-1.jpg" alt="Gundam Banner">
+                <img src="images/banner-sale-1.jpg" alt="">
                 <div class="hero-content">
                     <h1 class="hero-title">TD Sport Store</h1>
-                    <p class="hero-subtitle">Mẫu giày thể thao 100% chính hãng từ các nước!</p>
+                    <p class="hero-subtitle">Giày đá bóng, quần áo và dụng cụ cho mọi buổi tập.</p>
                     <a href="#category" class="hero-btn">KHÁM PHÁ NGAY</a>
                 </div>
             </div>
-            <div class="hero-slide">
-                <img src="images/banner-sale-2.jpg" alt="Gundam Collection">
+            <div class="hero-slide hero-gear">
                 <div class="hero-content">
-                    <h1 class="hero-title">BỘ SƯU TẬP ĐỘC QUYỀN</h1>
-                    <p class="hero-subtitle">Hơn 100+ mẫu từ dệt vải đến da Pu. Cập nhật mẫu mới hàng tuần!</p>
+                    <h2 class="hero-title">ĐỒ TẬP & THI ĐẤU</h2>
+                    <p class="hero-subtitle">Chọn trang phục và dụng cụ phù hợp với buổi tập của bạn.</p>
                     <a href="products.php" class="hero-btn">XEM TẤT CẢ</a>
                 </div>
             </div>
@@ -760,43 +608,36 @@ include "db.php";
 <!-- CATEGORY SECTION -->
 <section id="category" class="category-section">
     <div class="section-header">
-        <h2 class="section-title">DANH MỤC SẢN PHẨM</h2>
-        <p class="section-subtitle">Khám phá bộ sưu tập TD đa dạng với nhiều phân khúc từ cơ bản đến cao cấp</p>
+        <h2 class="section-title">Mua theo danh mục</h2>
     </div>
 
     <div class="category-grid">
         <?php
-        // Định nghĩa tất cả danh mục dù có sản phẩm hay không
-        $category_data = [
-            'HG' => ['name' => 'High Grade', 'desc' => 'Mô hình cơ bản, dễ lắp ráp', 'color' => '#1f5fff', 'image' => 'images/0019953_kamito-ta11-pro-xanh-ngocvang.png'],
-            'MG' => ['name' => 'Master Grade', 'desc' => 'Độ chi tiết cao, tỷ lệ 1/100', 'color' => '#e10600', 'image' => 'images/giay-da-bong-asics-calcetto-k-leather-wd-9-tf-1113a048-101-trang-den-1_e4d3f3816d3944968d2e55133b537980_grande.jpg'],
-            'RG' => ['name' => 'Real Grade', 'desc' => 'Chi tiết thực tế, tỷ lệ 1/144', 'color' => '#28a745', 'image' => 'images/thanh-hung-futsal-giay-da-bong-kamito-artista-pro-tf-kmtf240314-do-1_bfd32ee742914fb9aa96a4bd637b0ce3_grande.jpg'],
-            'PG' => ['name' => 'Perfect Grade', 'desc' => 'Cao cấp nhất, tỷ lệ 1/60', 'color' => '#ffc107', 'image' => 'images/0028343_mizuno-morelia-sala-elite-tf-mau-trangden-q1gb251209.png'],
-            'SD' => ['name' => 'Super Deformed', 'desc' => 'Dễ thương, đầu to body nhỏ', 'color' => '#9c27b0', 'image' => 'images/0024627_nike-zoom-mercurial-vapor-16-academy-tf-do-fq8449-800.png']
-        ];
-        
-        // Lấy số lượng sản phẩm từ database
         $counts = [];
-        $sql_categories = "SELECT type, COUNT(*) as count FROM products GROUP BY type";
+        $images = [];
+        $sql_categories = 'SELECT product_group, image FROM products ORDER BY is_featured DESC, id';
         $result_categories = mysqli_query($conn, $sql_categories);
-        while($cat = mysqli_fetch_assoc($result_categories)) {
-            $counts[$cat['type']] = $cat['count'];
+        while ($cat = mysqli_fetch_assoc($result_categories)) {
+            $key = $cat['product_group'];
+            $counts[$key] = ($counts[$key] ?? 0) + 1;
+            if (!isset($images[$key]) && !empty($cat['image']) && is_file(__DIR__ . '/images/' . $cat['image'])) {
+                $images[$key] = $cat['image'];
+            }
         }
-        
-        // Hiển thị tất cả 5 danh mục
-        foreach($category_data as $type => $category):
-            $count = $counts[$type] ?? 0;
-            $image = file_exists($category['image']) ? $category['image'] : "images/LOGO.jpg";
+
+        foreach (PRODUCT_GROUPS as $key => $category):
+            $count = $counts[$key] ?? 0;
+            $image = is_file(__DIR__ . '/images/' . $category['image'])
+                ? $category['image'] : ($images[$key] ?? 'logo_shoop.png');
         ?>
-        <div class="category-card" onclick="window.location.href='products.php?type=<?= $type ?>'">
-            <img src="<?= $image ?>" alt="<?= $type ?>" class="category-img" 
-                onerror="this.src='images/LOGO.jpg'">
+        <a class="category-card" href="products.php?group=<?= $key ?>">
+            <img src="images/<?= rawurlencode($image) ?>" alt="" class="category-img" loading="lazy">
             <div class="category-info">
-                <h3 class="category-name"><?= $type ?> – <?= $category['name'] ?></h3>
-                <p class="category-desc"><?= $category['desc'] ?></p>
-                <span class="category-count"><?= $count ?> sản phẩm</span>
+                <h3 class="category-name"><?= htmlspecialchars($category['name']) ?></h3>
+                <p class="category-desc"><?= htmlspecialchars($category['description']) ?></p>
+                <span class="category-count"><?= $count ?> sản phẩm <span aria-hidden="true">→</span></span>
             </div>
-        </div>
+        </a>
         <?php endforeach; ?>
     </div>
 </section>
@@ -812,7 +653,7 @@ include "db.php";
         <div class="list_product">
             <?php
             // Lấy sản phẩm giảm giá từ database
-            $sql_sale = "SELECT * FROM products WHERE is_sale = 1 AND old_price IS NOT NULL ORDER BY (old_price - price) DESC LIMIT 4";
+            $sql_sale = PRODUCTS_WITH_REVIEW_SUMMARY . " WHERE is_sale = 1 AND old_price IS NOT NULL ORDER BY (old_price - price) DESC LIMIT 4";
             $result_sale = mysqli_query($conn, $sql_sale);
             
             if (mysqli_num_rows($result_sale) > 0) {
@@ -824,25 +665,19 @@ include "db.php";
             <div class="product-card sale">
                 <span class="product-badge">-<?= $discount ?>%</span>
                 <a href="products_detail.php?id=<?= $row['id'] ?>">
-                    <img src="images/<?= $row['image'] ?>" alt="<?= $row['name'] ?>" class="product-image">
+                    <img src="images/<?= rawurlencode($row['image'] ?: 'logo_shoop.png') ?>" alt="<?= htmlspecialchars($row['name']) ?>"
+                         class="product-image" loading="lazy" onerror="this.onerror=null; this.src='images/logo_shoop.png'">
                 </a>
                 <div class="product-info">
-                    <h3 class="product-name"><?= $row['name'] ?></h3>
-                    <div class="product-rating">
-                        <i class="fas fa-star"></i>
-                        <i class="fas fa-star"></i>
-                        <i class="fas fa-star"></i>
-                        <i class="fas fa-star"></i>
-                        <i class="fas fa-star-half-alt"></i>
-                        <span style="color: #aaa; margin-left: 5px;">(4.5)</span>
-                    </div>
+                    <h3 class="product-name"><?= htmlspecialchars($row['name']) ?></h3>
+                    <?php render_product_rating($row['rating_average'], (int) $row['rating_count']); ?>
                     <div class="product-price">
                         <span class="current-price"><?= $formatted_price ?></span>
                         <span class="old-price"><?= $formatted_old_price ?></span>
                     </div>
                     <div class="product-actions">
                         <a href="products_detail.php?id=<?= $row['id'] ?>" class="btn-detail">Xem chi tiết</a>
-                        <button onclick="addToCart(<?= $row['id'] ?>, '<?= addslashes($row['name']) ?>', <?= $row['price'] ?>)" 
+                        <button onclick="addToCart(<?= $row['id'] ?>, <?= htmlspecialchars(json_encode($row['name'], JSON_INVALID_UTF8_SUBSTITUTE)) ?>, <?= $row['price'] ?>)"
                                 class="btn-cart" 
                                 title="Thêm vào giỏ hàng">
                             <i class="fas fa-cart-plus"></i>
@@ -853,7 +688,7 @@ include "db.php";
             <?php
                 }
             } else {
-                echo "<p style='text-align:center; color:#aaa; width:100%; padding: 40px;'>Hiện chưa có sản phẩm giảm giá</p>";
+                echo "<p style='text-align:center; color:var(--site-muted); width:100%; padding: 40px;'>Hiện chưa có sản phẩm giảm giá</p>";
             }
             ?>
         </div>
@@ -862,14 +697,13 @@ include "db.php";
     <!-- FEATURED PRODUCTS -->
     <section id="highlight" class="product-section">
         <div class="section-header">
-            <h2 class="section-title">TD Sport Store NỔI BẬT, ƯA THÍCH </h2>
-            <p class="section-subtitle">Những mẫu giày được yêu thích nhất. Chất lượng vượt trội, thiết kế ấn tượng</p>
+            <h2 class="section-title">Sản phẩm nổi bật</h2>
         </div>
 
         <div class="list_product">
             <?php
             // Lấy sản phẩm nổi bật từ database
-            $sql = "SELECT * FROM products WHERE is_featured = 1 ORDER BY RAND() LIMIT 8";
+            $sql = PRODUCTS_WITH_REVIEW_SUMMARY . " WHERE is_featured = 1 ORDER BY RAND() LIMIT 8";
             $result = mysqli_query($conn, $sql);
             
             if (mysqli_num_rows($result) > 0) {
@@ -884,18 +718,12 @@ include "db.php";
                 <span class="product-badge">-<?= $discount ?>%</span>
                 <?php endif; ?>
                 <a href="products_detail.php?id=<?= $row['id'] ?>">
-                    <img src="images/<?= $row['image'] ?>" alt="<?= $row['name'] ?>" class="product-image">
+                    <img src="images/<?= rawurlencode($row['image'] ?: 'logo_shoop.png') ?>" alt="<?= htmlspecialchars($row['name']) ?>"
+                         class="product-image" loading="lazy" onerror="this.onerror=null; this.src='images/logo_shoop.png'">
                 </a>
                 <div class="product-info">
-                    <h3 class="product-name"><?= $row['name'] ?></h3>
-                    <div class="product-rating">
-                        <i class="fas fa-star"></i>
-                        <i class="fas fa-star"></i>
-                        <i class="fas fa-star"></i>
-                        <i class="fas fa-star"></i>
-                        <i class="fas fa-star"></i>
-                        <span style="color: #aaa; margin-left: 5px;">(5.0)</span>
-                    </div>
+                    <h3 class="product-name"><?= htmlspecialchars($row['name']) ?></h3>
+                    <?php render_product_rating($row['rating_average'], (int) $row['rating_count']); ?>
                     <div class="product-price">
                         <span class="current-price"><?= $formatted_price ?></span>
                         <?php if($is_sale): ?>
@@ -904,7 +732,7 @@ include "db.php";
                     </div>
                     <div class="product-actions">
                         <a href="products_detail.php?id=<?= $row['id'] ?>" class="btn-detail">Xem chi tiết</a>
-                        <button onclick="addToCart(<?= $row['id'] ?>, '<?= addslashes($row['name']) ?>', <?= $row['price'] ?>)" 
+                        <button onclick="addToCart(<?= $row['id'] ?>, <?= htmlspecialchars(json_encode($row['name'], JSON_INVALID_UTF8_SUBSTITUTE)) ?>, <?= $row['price'] ?>)"
                                 class="btn-cart" 
                                 title="Thêm vào giỏ hàng">
                             <i class="fas fa-cart-plus"></i>
@@ -915,7 +743,7 @@ include "db.php";
             <?php
                 }
             } else {
-                echo "<p style='text-align:center; color:#aaa; width:100%; padding: 40px;'>Không có sản phẩm nổi bật</p>";
+                echo "<p style='text-align:center; color:var(--site-muted); width:100%; padding: 40px;'>Không có sản phẩm nổi bật</p>";
             }
             ?>
         </div>
@@ -954,7 +782,7 @@ include "db.php";
     <footer class="footer">
         <div class="footer_text">
             <p>TD Sport Store HUMG © 2025 - All Rights Reserved</p>
-            <p style="margin-top: 10px; font-size: 12px; color: #888;">
+            <p style="margin-top: 10px; font-size: 12px; color: var(--site-footer-muted);">
                 Địa chỉ: Trường Đại học Mỏ - Địa chất | Hotline: 0333312003 | Email: TD-Sport-Store@humg.vn
             </p>
         </div>

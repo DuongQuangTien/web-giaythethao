@@ -1,6 +1,8 @@
 <?php
 session_start();
 include "db.php";
+require_once __DIR__ . '/product_groups.php';
+require_once __DIR__ . '/product_media.php';
 
 // Chỉ admin mới xem được
 if (!isset($_SESSION["username"]) || $_SESSION["username"] != "admin") {
@@ -16,23 +18,21 @@ if (isset($_GET['delete'])) {
     $result_img = mysqli_query($conn, $sql_img);
     $product_img = mysqli_fetch_assoc($result_img);
     
-    // Xóa ảnh nếu không phải ảnh mặc định
-    if ($product_img['image'] != "default_product.jpg" && file_exists("images/" . $product_img['image'])) {
-        unlink("images/" . $product_img['image']);
-    }
-    
     // Xóa sản phẩm từ database
     $delete_sql = "DELETE FROM products WHERE id = $id";
     mysqli_query($conn, $delete_sql);
+    delete_unused_product_upload($conn, $product_img['image'] ?? null);
     
     // Thông báo thành công
     header("Location: mau_giay.php?message=Xóa sản phẩm thành công&success=true");
     exit();
 }
 
-// Lấy danh sách sản phẩm
-$sql = "SELECT * FROM products ORDER BY id ASC";
-$result = mysqli_query($conn, $sql);
+$groupFilter = (string) filter_input(INPUT_GET, 'group');
+$groupFilter = isset(PRODUCT_GROUPS[$groupFilter]) ? $groupFilter : '';
+$result = $groupFilter === ''
+    ? $conn->query('SELECT * FROM products ORDER BY id')
+    : $conn->execute_query('SELECT * FROM products WHERE product_group = ? ORDER BY id', [$groupFilter]);
 
 // Kiểm tra thông báo từ URL
 $notification = "";
@@ -48,12 +48,14 @@ if (isset($_GET['message'])) {
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <link rel="stylesheet" href="site-header.css">
+    <link rel="stylesheet" href="site-theme.css">
     <title>Quản lý Sản Phẩm - TD Sport Store</title>
     <link rel="stylesheet" href="style.css">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
     <style>
         :root {
-            --primary-blue: #1f5fff;
+            --primary-blue: #f00c17ff;
             --primary-red: #e10600;
             --dark-bg: #0d0d0d;
             --card-bg: #111;
@@ -62,7 +64,7 @@ if (isset($_GET['message'])) {
         }
         
         body {
-            background: #000;
+            background:#0d0d0d;
             color: var(--text-light);
             font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
             margin: 0;
@@ -114,7 +116,7 @@ if (isset($_GET['message'])) {
         }
         
         .btn-primary:hover {
-            background: #4f7bff;
+            background: #74f189ff;
             transform: scale(1.05);
             box-shadow: 0 5px 15px rgba(31, 95, 255, 0.3);
         }
@@ -693,51 +695,10 @@ if (isset($_GET['message'])) {
             box-shadow: 0 5px 15px rgba(225, 6, 0, 0.3);
         }
     </style>
-<body>
+</head>
+<body class="site-layout site-admin-page">
 
-<!-- HEADER GIỐNG INDEX.PHP -->
-<header>
-    <div class="header-container">
-        <!-- Logo + Menu -->
-        <nav class="danhmuc">
-            <img class="logo" src="images/logo_shoop.png" alt="TD Sport Store" width="100px">
-            <ul class="danhmuc-danhsach">
-                <li class="danhmuc-lienket"><a href="index.php"><i class="fas fa-home"></i> Trang chủ</a></li>
-                <li class="danhmuc-lienket"><a href="products.php"><i class="fas fa-box"></i> Sản Phẩm</a></li>
-            </ul>
-        </nav>
-
-        <!-- Nút chức năng -->
-        <div class="chucnang">
-            <!-- <button class="giohang" onclick="window.location='cart.php'">
-                <img src="images/cart.png" alt="" class="icon-cart"> Giỏ hàng
-                <span class="cart-count" id="cartCount">0</span>
-            </button> -->
-            <div class="chucnang">
-                <?php if(isset($_SESSION["username"])): ?>
-                    <p style="color:white; margin-right:10px;">
-                        Xin chào, <strong><?php echo $_SESSION["username"]; ?></strong>
-                    </p>
-                    <?php if($_SESSION["username"] == "admin"): ?>
-                        <button class="dangnhap" onclick="window.location='users.php'">
-                            <i class="fas fa-users"></i> Quản lý User
-                        </button>
-                        <button class="dangnhap" onclick="window.location='mau_giay.php'">
-                            <i class="fas fa-robot"></i> Quản lý Hàng 
-                        </button>
-                    <?php endif; ?>
-                    <button class="dangnhap" onclick="window.location='logout.php'">
-                        <i class="fas fa-sign-out-alt"></i> Đăng xuất
-                    </button>
-                <?php else: ?>
-                    <button class="dangnhap" onclick="window.location='login.php'">
-                        <i class="fas fa-sign-in-alt"></i> Đăng nhập
-                    </button>
-                <?php endif; ?>
-            </div>
-        </div>
-    </div>
-</header>
+<?php require __DIR__ . '/site_header.php'; ?>
 
 <!-- Notification Container -->
 <div class="notification-container" id="notificationContainer">
@@ -795,25 +756,21 @@ if (isset($_GET['message'])) {
             
             <div class="admin-stats">
                 <?php
-                // Lấy thống kê
-                $total_models = mysqli_num_rows($result);
-                $sale_count_sql = "SELECT COUNT(*) as count FROM products WHERE is_sale = 1 AND old_price IS NOT NULL";
-                $sale_result = mysqli_query($conn, $sale_count_sql);
-                $sale_count = mysqli_fetch_assoc($sale_result)['count'];
-                $featured_count_sql = "SELECT COUNT(*) as count FROM products WHERE is_featured = 1";
-                $featured_result = mysqli_query($conn, $featured_count_sql);
-                $featured_count = mysqli_fetch_assoc($featured_result)['count'];
+                $stats = $conn->query(
+                    'SELECT COUNT(*) AS total, SUM(is_sale = 1 AND old_price IS NOT NULL) AS sale,
+                     SUM(is_featured = 1) AS featured FROM products'
+                )->fetch_assoc();
                 ?>
                 <div class="stat-card">
-                    <div class="stat-number"><?php echo $total_models; ?></div>
+                    <div class="stat-number"><?= (int) $stats['total'] ?></div>
                     <div class="stat-label">Tổng Sản Phẩm</div>
                 </div>
                 <div class="stat-card">
-                    <div class="stat-number"><?php echo $sale_count; ?></div>
+                    <div class="stat-number"><?= (int) $stats['sale'] ?></div>
                     <div class="stat-label">Đang giảm giá</div>
                 </div>
                 <div class="stat-card">
-                    <div class="stat-number"><?php echo $featured_count; ?></div>
+                    <div class="stat-number"><?= (int) $stats['featured'] ?></div>
                     <div class="stat-label">Sản phẩm nổi bật</div>
                 </div>
             </div>
@@ -821,18 +778,34 @@ if (isset($_GET['message'])) {
         
         <!-- Header với nút hành động -->
         <div class="admin-header">
-            <h2 style="color: white; font-size: 1.5rem; display: flex; align-items: center; gap: 10px;">
+            <h2 style="color: var(--site-ink); font-size: 1.5rem; display: flex; align-items: center; gap: 10px;">
                 <i class="fas fa-list"></i> Danh sách Sản Phẩm 
             </h2>
             <div class="admin-actions">
                 <a href="them_giay.php" class="btn-admin btn-primary">
-                    <i class="fas fa-plus"></i>Thêm Mẫu mới
+                    <i class="fas fa-plus"></i> Thêm sản phẩm
+                </a>
+                <a href="orders.php?view=all" class="btn-admin btn-secondary">
+                    <i class="fas fa-receipt" aria-hidden="true"></i> Đơn hàng
                 </a>
                 <a href="index.php" class="btn-admin btn-secondary">
                     <i class="fas fa-home"></i> Về trang chủ
                 </a>
             </div>
         </div>
+
+        <form class="product-admin-filter" action="mau_giay.php" method="get">
+            <label for="admin-product-group">Nhóm sản phẩm</label>
+            <select id="admin-product-group" name="group">
+                <option value="">Tất cả sản phẩm</option>
+                <?php foreach (PRODUCT_GROUPS as $groupKey => $group): ?>
+                    <option value="<?= $groupKey ?>"<?= $groupFilter === $groupKey ? ' selected' : '' ?>>
+                        <?= htmlspecialchars($group['name']) ?>
+                    </option>
+                <?php endforeach; ?>
+            </select>
+            <button type="submit" class="btn-admin btn-secondary">Lọc</button>
+        </form>
         
         <!-- Products Table -->
         <?php if (mysqli_num_rows($result) > 0): ?>
@@ -861,16 +834,17 @@ if (isset($_GET['message'])) {
                         }
                     ?>
                     <tr>
-                        <td><span style="color: #888; font-weight: bold;">#<?php echo $row["id"]; ?></span></td>
+                        <td><span style="color: var(--site-muted); font-weight: bold;">#<?php echo $row["id"]; ?></span></td>
                         <td>
                             <img src="images/<?php echo $row['image']; ?>" 
-                                 alt="<?php echo $row['name']; ?>" 
+                                 alt="<?= htmlspecialchars($row['name']) ?>"
                                  class="product-image-small"
-                                 onerror="this.src='images/default_product.jpg'">
+                                 onerror="this.onerror=null; this.src='images/logo_shoop.png'">
                         </td>
                         <td>
-                            <strong style="color: white; font-size: 1.05rem;"><?php echo $row["name"]; ?></strong><br>
-                            <small style="color: #888; font-size: 0.9rem;"><?php echo $row["category"]; ?></small>
+                            <strong style="color: var(--site-ink); font-size: 1.05rem;"><?= htmlspecialchars($row['name']) ?></strong><br>
+                            <small class="type-badge"><?= htmlspecialchars(PRODUCT_GROUPS[$row['product_group']]['name'] ?? 'Sản phẩm') ?></small>
+                            <small style="color: var(--site-muted); font-size: 0.9rem;"><?= htmlspecialchars($row['category'] ?? '') ?></small>
                         </td>
                       
                         
@@ -897,7 +871,7 @@ if (isset($_GET['message'])) {
                                     <span class="discount-badge">-<?php echo $discount; ?>%</span>
                                 <?php endif; ?>
                             <?php else: ?>
-                                <span style="color: #888; font-style: italic; font-size: 0.9rem;">Không sale</span>
+                                <span style="color: var(--site-muted); font-style: italic; font-size: 0.9rem;">Không sale</span>
                             <?php endif; ?>
                         </td>
                         
@@ -935,7 +909,7 @@ if (isset($_GET['message'])) {
         <?php else: ?>
             <div class="no-products">
                 <i class="fas fa-robot" style="font-size: 5rem; color: #333; margin-bottom: 20px; opacity: 0.5;"></i>
-                <h3 style="color: white; margin-bottom: 10px;">Không có mẫu nào</h3>
+                <h3 style="color: var(--site-ink); margin-bottom: 10px;">Không có mẫu nào</h3>
                 <p style="font-size: 1.1rem; margin-bottom: 30px;">Hãy thêm mẫu mới để bắt đầu</p>
                 <a href="add_model.php" class="btn-admin btn-primary" style="margin-top: 20px;">
                     <i class="fas fa-plus"></i> Thêm mẫu  đầu tiên
@@ -949,7 +923,7 @@ if (isset($_GET['message'])) {
 <footer class="footer">
     <div class="footer_text">
         <p>TD Sport Store HUMG © 2025 - All Rights Reserved</p>
-        <p style="margin-top: 10px; font-size: 12px; color: #888;">
+        <p style="margin-top: 10px; font-size: 12px; color: var(--site-footer-muted);">
             Địa chỉ: Trường Đại học Mỏ - Địa chất | Hotline: 0333312003 | Email: TDsport-store@humg.vn
         </p>
     </div>

@@ -1,12 +1,12 @@
 /* ============ HEADER ============ */
 header {
-    background-color: #0d0d0d; 
+    background-color: #6edd6a; 
 }
 
 .header-container {
     display: flex;
     justify-content: space-between;
-    background-color: #0d0d0d;
+    background-color: #68ea5c;
     width: 80%;
     margin: auto;
 }
@@ -20,7 +20,7 @@ header {
 
 .danhmuc-lienket:hover {
   transform: scale(1.05);
-  color: #1f5fff;
+  color: #ec1313;
 }
 
 .chucnang:hover {
@@ -44,7 +44,7 @@ a {
 }
 
 a:hover {
-    color: #1f5fff;
+    color: #66f4c9;
 }
 
 .chucnang {
@@ -54,7 +54,7 @@ a:hover {
 }
 
 .dangnhap {
-    background-color: #1f5fff;
+    background-color: #f9434c;
     border: none;
     color: white;
     padding: 10px 20px;
@@ -441,7 +441,7 @@ a:hover {
 }
 /* ===== ADMIN BUTTONS ===== */
 .dangnhap {
-    background-color: #1f5fff;
+    background-color: #ef0909;
     border: none;
     color: white;
     padding: 10px 15px; /* Giảm padding để 2 nút vừa */
@@ -458,7 +458,7 @@ a:hover {
 
 .dangnhap:hover {
     transform: scale(1.05);
-    background-color: #4f7bff;
+    background-color: #1bda7a;
 }
 
 /* Đảm bảo khoảng cách giữa các nút */

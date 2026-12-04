@@ -9,15 +9,22 @@ if (!isset($_SESSION['username'])) {
     exit();
 }
 
-$username = $_SESSION['username'];
-$user_query = "SELECT id FROM users WHERE userName = '$username'";
-$user_result = mysqli_query($conn, $user_query);
-$user_row = mysqli_fetch_assoc($user_result);
-$user_id = $user_row['id'];
+$user_id = (int) $conn->execute_query(
+    'SELECT id FROM users WHERE userName = ? LIMIT 1',
+    [$_SESSION['username']]
+)->fetch_column();
+if (!$user_id) {
+    echo json_encode(['success' => false, 'message' => 'Vui lòng đăng nhập lại', 'redirect' => 'login.php']);
+    exit;
+}
 
 if (isset($_POST['action']) && $_POST['action'] == "add" && isset($_POST['id'])) {
-    $product_id = intval($_POST['id']);
-    $quantity = isset($_POST['quantity']) ? intval($_POST['quantity']) : 1;
+    $product_id = filter_input(INPUT_POST, 'id', FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+    $quantity = max(1, min(99, (int) ($_POST['quantity'] ?? 1)));
+    if (!$product_id) {
+        echo json_encode(['success' => false, 'message' => 'Sản phẩm không hợp lệ']);
+        exit;
+    }
     
     // Kiểm tra sản phẩm có tồn tại không
     $check_product = "SELECT * FROM products WHERE id = $product_id";
@@ -34,7 +41,7 @@ if (isset($_POST['action']) && $_POST['action'] == "add" && isset($_POST['id']))
     
     if (mysqli_num_rows($cart_result) > 0) {
         // Tăng số lượng nếu đã có
-        $update_sql = "UPDATE cart SET quantity = quantity + $quantity WHERE user_id = $user_id AND product_id = $product_id";
+        $update_sql = "UPDATE cart SET quantity = LEAST(quantity + $quantity, 99) WHERE user_id = $user_id AND product_id = $product_id";
         if (mysqli_query($conn, $update_sql)) {
             echo json_encode(['success' => true, 'message' => 'Đã cập nhật số lượng sản phẩm trong giỏ hàng']);
         } else {

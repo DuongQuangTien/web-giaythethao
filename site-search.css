@@ -1,0 +1,112 @@
+.site-search {
+    box-sizing: border-box;
+    position: relative;
+    width: min(100%, 640px);
+    margin: 12px auto;
+    padding: 0 16px;
+}
+
+.site-search form {
+    display: flex;
+    align-items: stretch;
+    gap: 8px;
+    margin: 0;
+}
+
+.site-search input[type="search"],
+.site-search button {
+    box-sizing: border-box;
+    min-height: 44px;
+    padding: 8px 12px;
+    border: 1px solid #767676;
+    border-radius: 8px;
+    font: 1rem system-ui, sans-serif;
+}
+
+.site-search input[type="search"] {
+    flex: 1;
+    min-width: 0;
+    background: #fff;
+    color: #171717;
+}
+
+.site-search button {
+    border-color: #b50b09;
+    background: #b50b09;
+    color: #fff;
+    cursor: pointer;
+    white-space: nowrap;
+}
+
+.site-search button:hover {
+    background: #960807;
+}
+
+.site-search :focus-visible {
+    outline: 2px solid #377be7;
+    outline-offset: 2px;
+}
+
+.site-search-suggestions {
+    box-sizing: border-box;
+    position: absolute;
+    z-index: 10;
+    top: calc(100% + 8px);
+    inset-inline: 16px;
+    max-height: 55vh;
+    overflow: auto;
+    border: 1px solid #ddd;
+    border-radius: 10px;
+    background: #fff;
+    color: #171717;
+    box-shadow: 0 10px 24px rgb(0 0 0 / 18%);
+    font: 1rem system-ui, sans-serif;
+}
+
+.site-search-status {
+    margin: 0;
+    padding: 12px 14px;
+    font-weight: 600;
+}
+
+.site-search-results {
+    display: block;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.site-search-results a {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 8px 14px;
+    border-top: 1px solid #eee;
+    color: #171717;
+    text-decoration: none;
+}
+
+.site-search-results a:hover,
+.site-search-all:hover {
+    background: #f5f5f5;
+}
+
+.site-search-results img {
+    width: 52px;
+    height: 44px;
+    object-fit: contain;
+}
+
+.site-search-results strong,
+.site-search-results a span span {
+    display: block;
+    overflow-wrap: anywhere;
+}
+
+.site-search-all:not([hidden]) {
+    display: block;
+    padding: 12px 14px;
+    border-top: 1px solid #eee;
+    color: #a40806;
+    font-weight: 700;
+}

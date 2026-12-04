@@ -17,12 +17,14 @@ $result = mysqli_query($conn, $sql);
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <link rel="stylesheet" href="site-header.css">
+    <link rel="stylesheet" href="site-theme.css">
     <title>Quản lý User - TD Sport Store</title>
     <link rel="stylesheet" href="style.css">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
     <style>
         :root {
-            --primary-blue: #1f5fff;
+            --primary-blue: #f40920ff;
             --primary-red: #e10600;
             --dark-bg: #0d0d0d;
             --card-bg: #111;
@@ -77,12 +79,12 @@ $result = mysqli_query($conn, $sql);
         }
         
         .btn-primary {
-            background: var(--primary-blue);
+            background: var(--primary-blue); /* Đã sửa lỗi chính tả ở đây */
             color: white;
         }
         
         .btn-primary:hover {
-            background: #4f7bff;
+            background: #5bf465ff;
             transform: scale(1.05);
         }
         
@@ -182,7 +184,6 @@ $result = mysqli_query($conn, $sql);
             font-size: 1.1rem;
         }
         
-        /* Thêm styles cho trang admin */
         .admin-content-header {
             background: linear-gradient(135deg, rgba(31, 95, 255, 0.1) 0%, rgba(0,0,0,0.8) 100%);
             padding: 25px;
@@ -217,65 +218,17 @@ $result = mysqli_query($conn, $sql);
             font-size: 0.9rem;
         }
         
-        /* Điều chỉnh vị trí container để không bị navbar che */
         .main-content {
-            padding-top: 120px; /* Tăng padding-top để tránh bị navbar che */
+            padding-top: 120px;
         }
     </style>
-    <!-- Favicon -->
+</head>
+<body class="site-layout site-admin-page">
 
+<?php require __DIR__ . '/site_header.php'; ?>
 
-<body>
-
-<!-- HEADER GIỐNG INDEX.PHP -->
-<header>
-    <div class="header-container">
-        <!-- Logo + Menu -->
-        <nav class="danhmuc">
-            <img class="logo" src="images/logo_shoop.png" alt="TD logo" width="100px">
-            <ul class="danhmuc-danhsach">
-                <li class="danhmuc-lienket"><a href="index.php"><i class="fas fa-home"></i> Trang chủ</a></li>
-                <li class="danhmuc-lienket"><a href="products.php"><i class="fas fa-box"></i> Sản Phẩm</a></li>
-            </ul>
-        </nav>
-
-        <!-- Nút chức năng -->
-        <div class="chucnang">
-            <!-- <button class="giohang" onclick="window.location='cart.php'">
-                <img src="images/cart.png" alt="" class="icon-cart"> Giỏ hàng
-                <span class="cart-count" id="cartCount">0</span>
-            </button> -->
-            <div class="chucnang">
-                <?php if(isset($_SESSION["username"])): ?>
-                    <p style="color:white; margin-right:10px;">
-                        Xin chào, <strong><?php echo $_SESSION["username"]; ?></strong>
-                    </p>
-                    <?php if($_SESSION["username"] == "admin"): ?>
-                        <!-- Hai nút quản lý riêng biệt -->
-                        <button class="dangnhap" onclick="window.location='users.php'">
-                            <i class="fas fa-users"></i> Quản lý User
-                        </button>
-                        <button class="dangnhap" onclick="window.location='mau_giay.php'">
-                            <i class="fas fa-robot"></i> Quản lý Models
-                        </button>
-                    <?php endif; ?>
-                    <button class="dangnhap" onclick="window.location='logout.php'">
-                        <i class="fas fa-sign-out-alt"></i> Đăng xuất
-                    </button>
-                <?php else: ?>
-                    <button class="dangnhap" onclick="window.location='login.php'">
-                        <i class="fas fa-sign-in-alt"></i> Đăng nhập
-                    </button>
-                <?php endif; ?>
-            </div>
-        </div>
-    </div>
-</header>
-
-<!-- MAIN CONTENT -->
 <div class="main-content">
     <div class="admin-container">
-        <!-- Content Header -->
         <div class="admin-content-header">
             <h1 class="admin-title">Quản lý Người dùng</h1>
             <p style="color: var(--text-gray); margin-top: 10px;">Quản lý và theo dõi tất cả người dùng trong hệ thống</p>
@@ -284,7 +237,8 @@ $result = mysqli_query($conn, $sql);
                 <?php
                 // Lấy thống kê
                 $total_users = mysqli_num_rows($result);
-                $admin_count_sql = "SELECT COUNT(*) as count FROM users WHERE userName = 'admin'";
+                // Lưu ý: Hãy đảm bảo cột trong DB là userName hay username nhé!
+                $admin_count_sql = "SELECT COUNT(*) as count FROM users WHERE userName = 'admin'"; 
                 $admin_result = mysqli_query($conn, $admin_count_sql);
                 $admin_count = mysqli_fetch_assoc($admin_result)['count'];
                 $user_count = $total_users - $admin_count;
@@ -304,11 +258,10 @@ $result = mysqli_query($conn, $sql);
             </div>
         </div>
         
-        <!-- Header với nút hành động -->
         <div class="admin-header">
-            <h2 style="color: white; font-size: 1.5rem;">Danh sách người dùng</h2>
+            <h2 style="color: var(--site-ink); font-size: 1.5rem;">Danh sách người dùng</h2>
             <div class="admin-actions">
-                <a href="add_user.php" class="btn-admin btn-primary">
+                <a href="themuser.php" class="btn-admin btn-primary">
                     <i class="fas fa-user-plus"></i> Thêm User mới
                 </a>
                 <a href="index.php" class="btn-admin btn-secondary">
@@ -317,7 +270,6 @@ $result = mysqli_query($conn, $sql);
             </div>
         </div>
         
-        <!-- Users Table -->
         <?php if (mysqli_num_rows($result) > 0): ?>
             <table class="users-table">
                 <thead>
@@ -335,18 +287,18 @@ $result = mysqli_query($conn, $sql);
                     <tr>
                         <td><?php echo $row["id"]; ?></td>
                         <td>
-                            <strong style="color: white;"><?php echo $row["userName"]; ?></strong>
+                            <strong style="color: var(--site-ink);"><?php echo htmlspecialchars($row["userName"]); ?></strong>
                             <?php if($row["userName"] == "admin"): ?>
                                 <span class="admin-badge">ADMIN</span>
                             <?php endif; ?>
                         </td>
-                        <td><?php echo substr($row["password"], 0, 10) . '...'; ?></td>
-                        <td><?php echo $row["email"]; ?></td>
+                        <td><?php echo htmlspecialchars(substr($row["password"], 0, 10)) . '...'; ?></td>
+                        <td><?php echo htmlspecialchars($row["email"]); ?></td>
                         <td>
                             <?php if($row["userName"] == "admin"): ?>
-                                <span style="color: #ffc107; font-weight: bold;">Quản trị viên</span>
+                                <span style="color: #71470e; font-weight: bold;">Quản trị viên</span>
                             <?php else: ?>
-                                <span style="color: #28a745;">Người dùng</span>
+                                <span style="color: var(--site-success);">Người dùng</span>
                             <?php endif; ?>
                         </td>
                         <td>
@@ -371,7 +323,7 @@ $result = mysqli_query($conn, $sql);
                 <i class="fas fa-users" style="font-size: 4rem; color: #333; margin-bottom: 20px;"></i>
                 <h3>Không có người dùng nào</h3>
                 <p>Hãy thêm người dùng mới</p>
-                <a href="add_user.php" class="btn-admin btn-primary" style="margin-top: 20px;">
+                <a href="themuser.php" class="btn-admin btn-primary" style="margin-top: 20px;">
                     <i class="fas fa-plus"></i> Thêm User đầu tiên
                 </a>
             </div>
@@ -379,11 +331,10 @@ $result = mysqli_query($conn, $sql);
     </div>
 </div>
 
-<!-- FOOTER -->
 <footer class="footer">
     <div class="footer_text">
         <p>TD Sport Store HUMG © 2025 - All Rights Reserved</p>
-        <p style="margin-top: 10px; font-size: 12px; color: #888;">
+        <p style="margin-top: 10px; font-size: 12px; color: var(--site-footer-muted);">
             Địa chỉ: Trường Đại học Mỏ - Địa chất | Hotline:0333312003 | Email: TD-Sport-store@humg.vn
         </p>
     </div>
